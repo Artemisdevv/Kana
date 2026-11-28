@@ -7,20 +7,28 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val releaseSigningProperties = Properties().apply {
+    val properties = rootProject.file("keystore.properties")
+    if (properties.isFile) properties.inputStream().use { load(it) }
+}
+val releaseKeyStore = releaseSigningProperties.getProperty("storeFile")
+    ?.takeIf { it.isNotBlank() }?.let { file(it) }
+val releaseSigningAvailable = releaseKeyStore?.isFile == true &&
+    listOf("storePassword", "keyAlias", "keyPassword").all {
+        !releaseSigningProperties.getProperty(it).isNullOrBlank()
+    }
+
 android {
     namespace = "com.artemis.ebookreader"
     compileSdk = 37
 
     signingConfigs {
         create("release") {
-            val propsFile = rootProject.file("keystore.properties")
-            if (propsFile.exists()) {
-                val props = Properties()
-                propsFile.inputStream().use { props.load(it) }
-                storeFile = file(props.getProperty("storeFile", ""))
-                storePassword = props.getProperty("storePassword", "")
-                keyAlias = props.getProperty("keyAlias", "")
-                keyPassword = props.getProperty("keyPassword", "")
+            if (releaseSigningAvailable) {
+                storeFile = releaseKeyStore
+                storePassword = releaseSigningProperties.getProperty("storePassword")
+                keyAlias = releaseSigningProperties.getProperty("keyAlias")
+                keyPassword = releaseSigningProperties.getProperty("keyPassword")
             }
         }
     }
@@ -67,6 +75,16 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks.add("release")
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name in setOf("validateSigningRelease", "packageRelease", "packageReleaseBundle", "signReleaseBundle")) {
+        doFirst {
+            check(releaseSigningAvailable) {
+                "Configure the permanent Kana release keystore in local keystore.properties before packaging."
+            }
         }
     }
 }
