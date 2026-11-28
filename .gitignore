@@ -16,12 +16,5 @@ keystore.properties
 signing.properties
 /releases/
 
-# Local development plans, investigations, handovers, and benchmark evidence.
+# Internal AI development documentation. Local-only; do not commit.
 /docs/internal/
-/docs/ARCHITECTURE.md
-/docs/BACKUP_FORMAT.md
-/docs/FULL_BOOK_PAGINATION.md
-/docs/RELEASE_READINESS.md
-/docs/RELEASE_READINESS_INVESTIGATION.md
-/docs/ROADMAP.md
-
