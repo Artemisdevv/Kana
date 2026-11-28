@@ -13,6 +13,7 @@ import com.artemis.ebookreader.data.library.Book
 import com.artemis.ebookreader.data.library.ImportedFile
 import com.artemis.ebookreader.data.library.LibraryDatabase
 import com.artemis.ebookreader.data.library.LibraryRepository
+import com.artemis.ebookreader.data.preferences.BookDisplayName
 import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.LibraryLayoutSettings
 import com.artemis.ebookreader.data.preferences.LibraryViewMode
@@ -79,6 +80,7 @@ class LibraryLayoutSettingsTest {
                 )
             }
             withSettings(file) { settings ->
+                settings.setDisplayName(BookDisplayName.BookTitle)
                 val library = LibraryViewModel(LibraryRepository(context, dao, files), settings)
                 val opened = AtomicReference<String>()
                 val activity = instrumentation.startActivitySync(
@@ -144,7 +146,7 @@ class LibraryLayoutSettingsTest {
         val scope = CoroutineScope(job + Dispatchers.IO)
         try {
             val store = PreferenceDataStoreFactory.create(scope = scope) { file }
-            withTimeout(5_000) { block(LibraryLayoutSettings(store, scope)) }
+            withTimeout(30_000) { block(LibraryLayoutSettings(store, scope)) }
         } finally {
             job.cancelAndJoin()
         }

@@ -15,6 +15,7 @@ import org.junit.Test
 class ShellNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation = instrumentation.uiAutomation
+    private val appName get() = instrumentation.targetContext.getString(R.string.app_name)
 
     @Test
     fun rapidPrimaryNavigationReturnsToSettingsLandingPage() {
@@ -34,9 +35,7 @@ class ShellNavigationTest {
             }
             tabs.forEach(::tap)
             awaitNode { it.isSelected && it.hasLabel("Settings") }
-            awaitNode { it.text?.toString() == "Kana" }
-            automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
-            awaitNode { it.text?.toString() == "Kana" }
+            awaitNode { it.text?.toString() == appName }
             automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
             awaitNode("History selected after Back") { it.isSelected && it.hasLabel("History") }
         } finally {
@@ -54,7 +53,7 @@ class ShellNavigationTest {
         awaitNode { it.isSelected && it.hasLabel("History") }
         clickTab("Settings")
         awaitNode { it.isSelected && it.hasLabel("Settings") }
-        awaitNode { it.text?.toString() == "Kana" }
+        awaitNode { it.text?.toString() == appName }
         val readingPreferences = awaitNode { it.isClickable && it.hasLabel("Reading preferences") }
         assertNull(automation.rootInActiveWindow?.find { it.text?.toString() == "Fullscreen Reading" })
         assertTrue(readingPreferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
@@ -71,9 +70,10 @@ class ShellNavigationTest {
         awaitNode { it.isClickable && it.hasLabel("Reading preferences") }
         val libraryPreferences = awaitNode { it.isClickable && it.hasLabel("Library preferences") }
         assertTrue(libraryPreferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        awaitNode { it.text?.toString() == "Title (A–Z)" }
+        val sortHeading = instrumentation.targetContext.getString(R.string.settings_library_sort)
+        awaitNode { it.text?.toString() == sortHeading }
         automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
-        awaitNode { it.text?.toString() == "Kana" }
+        awaitNode { it.text?.toString() == appName }
         automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
         awaitNode { it.isSelected && it.hasLabel("History") }
     }
@@ -98,7 +98,7 @@ class ShellNavigationTest {
             awaitNode { it.isCheckable && it.hasLabel("Automatic update checks") }
             clickSettingsBack()
 
-            clickSettingsRow("About Kana", "Preferences", "Data & storage", "General")
+            clickSettingsRow(instrumentation.targetContext.getString(R.string.settings_about), "Preferences", "Data & storage", "General")
             awaitNode { it.text?.toString() == "Free and open-source EPUB reader for Android." }
             clickSettingsRow("Open-source licenses", "Application information", "Links", "License")
             awaitNode { it.text?.toString() == "Core libraries" }
@@ -114,7 +114,7 @@ class ShellNavigationTest {
 
     private fun clickSettingsBack() {
         val back = instrumentation.targetContext.getString(R.string.navigate_back)
-        val button = awaitNode { it.isClickable && it.contentDescription?.toString() == back }
+        val button = awaitNode { it.isClickable && it.hasLabel(back) }
         assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
@@ -167,7 +167,7 @@ class ShellNavigationTest {
     }
 
     private fun AccessibilityNodeInfo.hasLabel(label: String): Boolean =
-        find { it.text?.toString() == label } != null
+        find { it.text?.toString() == label || it.contentDescription?.toString() == label } != null
 
     private fun AccessibilityNodeInfo.find(predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (predicate(this)) return this

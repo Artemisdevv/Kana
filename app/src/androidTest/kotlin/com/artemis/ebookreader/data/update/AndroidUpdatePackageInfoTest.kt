@@ -12,7 +12,7 @@ class AndroidUpdatePackageInfoTest {
     fun readsInstalledIdentityAndRejectsCorruptAndDebugArchives() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val packages = AndroidUpdatePackageInfo(context)
-        assertEquals("com.artemis.ebookreader", packages.installed.packageName)
+        assertEquals(context.packageName, packages.installed.packageName)
         assertTrue(packages.installed.versionCode > 0)
         assertTrue(packages.installed.signers.isNotEmpty())
         val invalid = File.createTempFile("invalid-update-", ".apk", context.cacheDir)
