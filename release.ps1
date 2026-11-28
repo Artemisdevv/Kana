@@ -55,7 +55,7 @@ $signerOutput = & $apksigner verify --verbose --print-certs $apk
 if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
 $signerCount = Get-MetadataValue ($signerOutput -join [Environment]::NewLine) '(?m)^Number of signers:\s*(\d+)' 'signer count'
 $certificates = @($signerOutput | ForEach-Object {
-    if ($_ -match '^(?:Signer #\d+|V[\d.]+ Signer) certificate SHA-256 digest:\s*([0-9A-Fa-f]{64})\s*$') {
+    if ($_ -match '^(?:Signer #\d+|V[\d.]+ Signer:?|V\d+ Signer:) certificate SHA-256 digest:\s*([0-9A-Fa-f]{64})\s*$') {
         $Matches[1].ToLowerInvariant()
     }
 } | Select-Object -Unique)
