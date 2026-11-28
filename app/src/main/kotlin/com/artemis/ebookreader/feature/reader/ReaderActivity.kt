@@ -4,11 +4,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.BatteryManager
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -20,6 +23,7 @@ import android.view.WindowManager
 import android.view.RoundedCorner
 import android.view.animation.AnimationUtils
 import android.webkit.WebView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
@@ -174,6 +178,8 @@ internal class ReaderActivity : FragmentActivity() {
     private var preferenceTab by mutableStateOf<ReadingPreferenceTab?>(null)
     private var customizationCheckpoint: SavedLocation? = null
     private var repositioning = false
+    internal val paginationEngine by lazy { PaginationEngine(this) }
+    private var paginationProgress by mutableStateOf<Double?>(null)
     private val pageEvents = MutableStateFlow(0)
     private var reflowable by mutableStateOf(true)
     private var verticalText by mutableStateOf(false)
@@ -195,8 +201,15 @@ internal class ReaderActivity : FragmentActivity() {
     private var footerMarginJob: Job? = null
 
     private val pageFooter get() = findViewById<TextView>(R.id.reader_page_number)
+    private val batteryIndicator get() = findViewById<TextView>(R.id.reader_battery_indicator)
+    private val footerContainer get() = findViewById<LinearLayout>(R.id.reader_footer)
     private lateinit var readerRoot: ReaderSelectionLayout
     private val footerHeight get() = resources.getDimensionPixelSize(R.dimen.reader_footer_height)
+
+    private var batteryLevel: Int? = null
+    private var batteryCharging = false
+    private var batteryReceiver: BroadcastReceiver? = null
+    private lateinit var batteryDrawable: BatteryDrawable
 
     private val layoutKey: String
         get() = resources.configuration.run {
@@ -223,6 +236,12 @@ internal class ReaderActivity : FragmentActivity() {
         }
         appearance = app.readerAppearance.appearance.value ?: ReaderAppearance()
         setContentView(R.layout.activity_reader)
+        batteryDrawable = BatteryDrawable.create(ColorUtils.setAlphaComponent(palette.text, 184), resources.displayMetrics.density)
+        batteryDrawable.setBackgroundColor(palette.background)
+        batteryIndicator.setCompoundDrawablesRelativeWithIntrinsicBounds(batteryDrawable, null, null, null)
+        batteryIndicator.setCompoundDrawablePadding((4f * resources.displayMetrics.density).toInt())
+        footerContainer.setPadding(0, 0, 0, 0)
+        updateBatteryVisibility()
         val root = findViewById<ReaderSelectionLayout>(R.id.reader_root)
         readerRoot = root
         root.canShowSelection = {
@@ -309,7 +328,7 @@ internal class ReaderActivity : FragmentActivity() {
                         }
                         ReaderBottomControls(
                             visible = controlsVisible,
-                            progression = displayedLocation?.locations?.totalProgression,
+                            progression = paginationProgress ?: displayedLocation?.locations?.totalProgression,
                             canShowChapters = chapters.isNotEmpty(),
                             canShowBookmarks = bookmarks != null,
                             onShowChapters = { showChapters = true },
@@ -454,6 +473,12 @@ internal class ReaderActivity : FragmentActivity() {
                         updatePageFooterVisibility()
                     }
                 }
+                launch {
+                    app.readerAppearance.appearance.filterNotNull().map { it.showBattery }.distinctUntilChanged().collect { enabled ->
+                        appearance = appearance.copy(showBattery = enabled)
+                        updateBatteryVisibility()
+                    }
+                }
                 lifecycleScope.launch {
                     repeatOnLifecycle(Lifecycle.State.STARTED) {
                         app.readerAppearance.appearance.filterNotNull()
@@ -559,11 +584,18 @@ internal class ReaderActivity : FragmentActivity() {
         window.setBackgroundDrawable(ColorDrawable(palette.background))
         findViewById<View>(R.id.reader_root).setBackgroundColor(palette.background)
         pageFooter.setTextColor(ColorUtils.setAlphaComponent(palette.text, 184))
+        batteryIndicator.setTextColor(ColorUtils.setAlphaComponent(palette.text, 184))
+        batteryDrawable.setColor(ColorUtils.setAlphaComponent(palette.text, 184))
+        batteryDrawable.setBackgroundColor(palette.background)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !palette.dark
             isAppearanceLightNavigationBars = !palette.dark
         }
-        if (changed) navigator?.submitPreferences(navigatorPreferences())
+        if (changed) {
+            paginationEngine.invalidate("Palette changed")
+            navigator?.submitPreferences(navigatorPreferences())
+            paginationEngine.requestStart()
+        }
     }
 
     private fun applyBarVisibility() {
@@ -580,8 +612,10 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
+        paginationEngine.invalidate("Configuration changed")
         super.onConfigurationChanged(newConfig)
         applyPalette()
+        paginationEngine.requestStart()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -1017,14 +1051,61 @@ internal class ReaderActivity : FragmentActivity() {
         pageFooter.visibility = if (appearance.showPageNumbers && pageFooter.text.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
-    private fun showPageNumber(page: Int, count: Int, section: Boolean) {
-        val valid = page in 1..count
-        pageFooter.text = if (valid) getString(R.string.reader_page_number, page, count) else ""
-        pageFooter.contentDescription = if (valid) {
+    private fun updateBatteryVisibility() {
+        val level = batteryLevel?.takeIf { appearance.showBattery }
+        batteryIndicator.visibility = if (level == null) View.GONE else View.VISIBLE
+        if (level == null) return
+        val text = getString(R.string.reader_battery_indicator_format, level)
+        if (batteryIndicator.text.toString() != text) batteryIndicator.text = text
+        val description = if (batteryCharging) {
+            getString(R.string.reader_battery_charging_description, text)
+        } else text
+        if (batteryIndicator.contentDescription != description) batteryIndicator.contentDescription = description
+        batteryDrawable.setLevel(level * 100)
+        batteryDrawable.setCharging(batteryCharging)
+    }
+
+    private fun readBatteryState(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level >= 0 && scale > 0) batteryLevel = (100L * level / scale).coerceIn(0, 100).toInt()
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+        batteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            (status == BatteryManager.BATTERY_STATUS_FULL && intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+        updateBatteryVisibility()
+    }
+
+    private fun registerBatteryReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_BATTERY_CHANGED) readBatteryState(intent)
+            }
+        }
+        batteryReceiver = receiver
+        registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::readBatteryState)
+    }
+
+    private fun unregisterBatteryReceiver() {
+        batteryReceiver?.let { unregisterReceiver(it) }
+        batteryReceiver = null
+    }
+
+    private fun showPageNumber(page: Long, count: Long, section: Boolean) {
+        val valid = page in 1L..count
+        val newText = if (valid) getString(R.string.reader_page_number, page, count) else getString(R.string.reader_page_number_unavailable)
+        if (pageFooter.text?.toString() != newText) pageFooter.text = newText
+        val description = if (valid) {
             val label = if (section) R.string.reader_page_number_section_description else R.string.reader_page_number_book_description
             getString(label, page, count)
         } else null
+        if (pageFooter.contentDescription != description) pageFooter.contentDescription = description
         updatePageFooterVisibility()
+    }
+
+    private fun updateFullBookFooter() {
+        if (presentation.scroll || navigator?.settings?.value?.scroll == true || !reflowable) return
+        val pages = paginationEngine.bookPage()
+        showPageNumber(pages?.first ?: 0, pages?.second ?: 0, section = false)
     }
 
     private fun alignPageFooter(locator: Locator) {
@@ -1053,7 +1134,8 @@ internal class ReaderActivity : FragmentActivity() {
             } ?: return@launch
             val width = findViewById<View>(R.id.publication_container).width
             if (footerMarginResource == resource && width > 0) {
-                pageFooter.setPadding(0, pageFooter.paddingTop, (inset * width).roundToInt(), 0)
+                val sidePadding = (inset * width).roundToInt()
+                footerContainer.setPadding(sidePadding, 0, sidePadding, 0)
             }
         }
     }
@@ -1061,6 +1143,7 @@ internal class ReaderActivity : FragmentActivity() {
     private suspend fun applyPresentation(updated: ReaderLayout) {
         val reader = navigator ?: return
         if (presentation == updated) return
+        paginationEngine.invalidate("Reading preferences changed")
         if (!didDisplay) {
             presentation = updated
             applyViewportSpacing()
@@ -1116,7 +1199,47 @@ internal class ReaderActivity : FragmentActivity() {
             }
         } finally {
             repositioning = false
+            paginationEngine.requestStart()
             refreshBookmarkMatch()
+        }
+    }
+
+    private fun navigatorConfiguration() = EpubNavigatorFragment.Configuration {
+        decorationTemplates[Decoration.Style.Highlight::class] = HtmlDecorationTemplate.highlight(
+            defaultTint = HighlightColor.Yellow.argb, lineWeight = 0, cornerRadius = 2, alpha = 0.30,
+        )
+        // ReaderActivity already applies the display cutout and system insets.
+        shouldApplyInsetsPadding = false
+        addFontFamilyDeclaration(FontFamily.ACCESSIBLE_DFA) {
+            addFontFace { addSource("readium/readium-css/fonts/AccessibleDfA.otf") }
+        }
+        addFontFamilyDeclaration(FontFamily.IA_WRITER_DUOSPACE) {
+            addFontFace { addSource("readium/readium-css/fonts/iAWriterDuospace-Regular.ttf") }
+        }
+        servedAssets += "reader-fonts/.*"
+        for (font in ReaderFont.entries.mapNotNull { it.bundled }) {
+            addFontFamilyDeclaration(FontFamily(font.family)) {
+                for ((path, style) in listOf("regular" to FontStyle.NORMAL, "italic" to FontStyle.ITALIC)) {
+                    addFontFace {
+                        setFontStyle(style)
+                        val range = font.weightRange
+                        if (range == null) setFontWeight(FontWeight.NORMAL) else setFontWeight(range)
+                        addSource("${font.assetPath}/$path.ttf")
+                    }
+                }
+                if (font.weightRange == null) {
+                    addFontFace {
+                        setFontStyle(FontStyle.NORMAL)
+                        setFontWeight(FontWeight.BOLD)
+                        addSource("${font.assetPath}/bold.ttf")
+                    }
+                    addFontFace {
+                        setFontStyle(FontStyle.ITALIC)
+                        setFontWeight(FontWeight.BOLD)
+                        addSource("${font.assetPath}/bolditalic.ttf")
+                    }
+                }
+            }
         }
     }
 
@@ -1130,44 +1253,7 @@ internal class ReaderActivity : FragmentActivity() {
         val factory = EpubNavigatorFactory(book.publication).createFragmentFactory(
             initialLocator = initial,
             initialPreferences = navigatorPreferences(),
-            configuration = EpubNavigatorFragment.Configuration {
-                decorationTemplates[Decoration.Style.Highlight::class] = HtmlDecorationTemplate.highlight(
-                    defaultTint = HighlightColor.Yellow.argb, lineWeight = 0, cornerRadius = 2, alpha = 0.30,
-                )
-                // ReaderActivity already applies the display cutout and system insets.
-                shouldApplyInsetsPadding = false
-                addFontFamilyDeclaration(FontFamily.ACCESSIBLE_DFA) {
-                    addFontFace { addSource("readium/readium-css/fonts/AccessibleDfA.otf") }
-                }
-                addFontFamilyDeclaration(FontFamily.IA_WRITER_DUOSPACE) {
-                    addFontFace { addSource("readium/readium-css/fonts/iAWriterDuospace-Regular.ttf") }
-                }
-                servedAssets += "reader-fonts/.*"
-                for (font in ReaderFont.entries.mapNotNull { it.bundled }) {
-                    addFontFamilyDeclaration(FontFamily(font.family)) {
-                        for ((path, style) in listOf("regular" to FontStyle.NORMAL, "italic" to FontStyle.ITALIC)) {
-                            addFontFace {
-                                setFontStyle(style)
-                                val range = font.weightRange
-                                if (range == null) setFontWeight(FontWeight.NORMAL) else setFontWeight(range)
-                                addSource("${font.assetPath}/$path.ttf")
-                            }
-                        }
-                        if (font.weightRange == null) {
-                            addFontFace {
-                                setFontStyle(FontStyle.NORMAL)
-                                setFontWeight(FontWeight.BOLD)
-                                addSource("${font.assetPath}/bold.ttf")
-                            }
-                            addFontFace {
-                                setFontStyle(FontStyle.ITALIC)
-                                setFontWeight(FontWeight.BOLD)
-                                addSource("${font.assetPath}/bolditalic.ttf")
-                            }
-                        }
-                    }
-                }
-            },
+            configuration = navigatorConfiguration(),
             listener = object : EpubNavigatorFragment.Listener {
                 override fun shouldFollowInternalLink(link: Link, context: HyperlinkNavigator.LinkContext?): Boolean {
                     readerNavigated()
@@ -1189,16 +1275,14 @@ internal class ReaderActivity : FragmentActivity() {
                 override fun onPageChanged(pageIndex: Int, totalPages: Int, locator: Locator) {
                     if (isPageBeingDragged()) return
                     pageEvents.value++
+                    paginationEngine.onPage(pageIndex, totalPages, locator)
                     val settings = navigator?.settings?.value
                     if (presentation.scroll || settings?.scroll == true) {
                         showPageNumber(0, 0, section = true)
                     } else {
-                        val page = if (settings?.readingProgression == ReadingProgression.RTL) totalPages - pageIndex else pageIndex + 1
-                        showPageNumber(page, totalPages, section = true)
+                        if (reflowable) updateFullBookFooter()
                         alignPageFooter(locator)
                     }
-                    // Readium invokes this after the initial reflowable layout, even when its
-                    // StateFlow value equals the supplied initial locator.
                     if (!didDisplay) onLocation(locator)
                 }
             },
@@ -1251,6 +1335,24 @@ internal class ReaderActivity : FragmentActivity() {
             fragment.currentLocator.drop(1).collect { onLocation(it) }
         }
         supportFragmentManager.commitNow { add(R.id.publication_container, fragment, NavigatorTag) }
+        if (reflowable) {
+            paginationEngine.bind(
+                fragment,
+                findViewById(R.id.publication_container),
+                preferences = ::navigatorPreferences,
+                configuration = ::navigatorConfiguration,
+                canStart = { didDisplay && !repositioning && !presentation.scroll },
+                openPublication = { app.library.openPaginationPublication(book.book.assetSha256) },
+                publication = book.publication,
+                assetDigest = book.book.assetSha256,
+                cache = app.paginationCache,
+                fullscreen = appearance.fullscreen,
+            )
+            paginationEngine.onUpdate = {
+                paginationProgress = paginationEngine.progress
+                updateFullBookFooter()
+            }
+        }
         bindHighlights(fragment, book)
     }
 
@@ -1311,7 +1413,7 @@ internal class ReaderActivity : FragmentActivity() {
         if (!reflowable) {
             val spine = book.publication.readingOrder
             val index = spine.indexOfFirst { it.url().isEquivalent(locator.href.removeFragment()) }
-            showPageNumber(index + 1, spine.size, section = false)
+            showPageNumber(index.toLong() + 1, spine.size.toLong(), section = false)
         }
         lastObserved = locator
         displayedLocation = locator
@@ -1319,6 +1421,7 @@ internal class ReaderActivity : FragmentActivity() {
         refreshBookmarkMatch()
         if (!didDisplay) {
             didDisplay = true
+            paginationEngine.requestStart()
             val loading = findViewById<View>(R.id.reader_message)
             if (restoringReader) {
                 loading.visibility = View.GONE
@@ -1399,6 +1502,7 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        paginationEngine.beforeStateSave()
         newest?.let { location ->
             opened?.let { book ->
                 outState.putString(Location, location.encode(book.book.assetSha256))
@@ -1409,7 +1513,15 @@ internal class ReaderActivity : FragmentActivity() {
         super.onSaveInstanceState(outState)
     }
 
+    override fun onResume() {
+        super.onResume()
+        paginationEngine.requestStart()
+        registerBatteryReceiver()
+    }
+
     override fun onPause() {
+        paginationEngine.stop("Reader paused")
+        unregisterBatteryReceiver()
         flush()
         super.onPause()
     }
@@ -1421,6 +1533,7 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        paginationEngine.close()
         super.onDestroy()
         opened?.close()
     }

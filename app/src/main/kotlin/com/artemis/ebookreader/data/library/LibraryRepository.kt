@@ -513,6 +513,26 @@ internal class LibraryRepository(
         }
     }
 
+    // Open the exact asset without marking availability or touching reading state.
+    suspend fun openPaginationPublication(digest: String): Publication {
+        var opened: Publication? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                fileGate.withLock {
+                    val asset = dao.file(digest) ?: throw BookFailure(BookProblem.Missing)
+                    val file = bookFile(asset)
+                    if (asset.state == Missing || !hasPayload(file, asset.byteLength)) {
+                        throw BookFailure(BookProblem.Missing)
+                    }
+                    engine.open(file, file.name, paginated = true).also { opened = it }
+                }
+            }
+        } catch (failure: Exception) {
+            opened?.close()
+            throw failure
+        }
+    }
+
     suspend fun recordReading(book: Book, time: Long, location: SavedLocation?) {
         readingGate.withLock {
             writeReading(book, time, location, null)

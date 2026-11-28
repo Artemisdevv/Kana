@@ -9,19 +9,39 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <TextView
-        android:id="@+id/reader_page_number"
+    <LinearLayout
+        android:id="@+id/reader_footer"
         android:layout_width="match_parent"
         android:layout_height="@dimen/reader_footer_height"
         android:layout_gravity="bottom"
-        android:gravity="top|end"
-        android:layoutDirection="ltr"
-        android:paddingTop="7dp"
-        android:includeFontPadding="false"
-        android:fontFamily="sans-serif"
-        android:singleLine="true"
-        android:textSize="12sp"
-        android:visibility="gone" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/reader_battery_indicator"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical|start"
+            android:layoutDirection="ltr"
+            android:includeFontPadding="false"
+            android:fontFamily="sans-serif"
+            android:singleLine="true"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/reader_page_number"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center_vertical|end"
+            android:layoutDirection="ltr"
+            android:includeFontPadding="false"
+            android:fontFamily="sans-serif"
+            android:singleLine="true"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <androidx.compose.ui.platform.ComposeView
         android:id="@+id/reader_message"
