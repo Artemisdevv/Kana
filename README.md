@@ -75,7 +75,7 @@ The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`.
 
 The release build uses the permanent signing key configured in the local, ignored `keystore.properties` file. See the [release publishing and updater test guide](docs/RELEASING.md) for the APK naming convention and signing checks.
 
-See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for developer documentation.
+See the [library and reading data model](docs/DATA_MODEL.md) for storage, reading checkpoints, and pagination internals.
 
 ## Contributing
 
