@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
-internal data class ReaderPalette(val background: Int, val text: Int, val dark: Boolean)
+internal data class ReaderPalette(val background: Int, val text: Int, val dark: Boolean, val sliderThumb: Int, val sliderInactiveTrack: Int)
 
 internal enum class ReaderTheme(
     val key: String,
@@ -27,10 +27,10 @@ internal enum class ReaderTheme(
     private val palette: ReaderPalette? = null,
 ) {
     FollowSystem("system", R.string.reader_follow_system),
-    SoftDark("soft-dark", R.string.reader_soft_dark, ReaderPalette(0xFF303238.toInt(), 0xFFDDDCD7.toInt(), true)),
-    AmoledBlack("amoled-black", R.string.reader_amoled_black, ReaderPalette(0xFF000000.toInt(), 0xFFF5F5F5.toInt(), true)),
-    ClassicLight("classic-light", R.string.reader_classic_light, ReaderPalette(0xFFFFFFFF.toInt(), 0xFF242424.toInt(), false)),
-    WarmPaper("warm-paper", R.string.reader_warm_paper, ReaderPalette(0xFFF3E8D2.toInt(), 0xFF3B3329.toInt(), false));
+    SoftDark("soft-dark", R.string.reader_soft_dark, ReaderPalette(0xFF303238.toInt(), 0xFFDDDCD7.toInt(), true, 0xFFB0B1B5.toInt(), 0xFF606269.toInt())),
+    AmoledBlack("amoled-black", R.string.reader_amoled_black, ReaderPalette(0xFF000000.toInt(), 0xFFF5F5F5.toInt(), true, 0xFFB8B8B8.toInt(), 0xFF383838.toInt())),
+    ClassicLight("classic-light", R.string.reader_classic_light, ReaderPalette(0xFFFFFFFF.toInt(), 0xFF242424.toInt(), false, 0xFF777777.toInt(), 0xFFC9C9C9.toInt())),
+    WarmPaper("warm-paper", R.string.reader_warm_paper, ReaderPalette(0xFFF3E8D2.toInt(), 0xFF3B3329.toInt(), false, 0xFF8C7B65.toInt(), 0xFFC6B9A3.toInt()));
 
     fun resolve(systemDark: Boolean): ReaderPalette =
         palette ?: checkNotNull(if (systemDark) SoftDark.palette else ClassicLight.palette)
@@ -42,6 +42,7 @@ internal data class ReaderAppearance(
     val layout: ReaderLayout = ReaderLayout(),
     val showPageNumbers: Boolean = true,
     val keepScreenAwake: Boolean = true,
+    val showBattery: Boolean = true,
 )
 
 internal data class BundledReaderFont(
@@ -123,6 +124,10 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
         store.edit { it[KeepScreenAwakeKey] = enabled }
     }
 
+    suspend fun setShowBattery(enabled: Boolean) {
+        store.edit { it[ShowBatteryKey] = enabled }
+    }
+
     suspend fun updateLayout(transform: (ReaderLayout) -> ReaderLayout) {
         store.edit { preferences -> preferences.writeLayout(transform(read(preferences).layout)) }
     }
@@ -138,6 +143,7 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
             fullscreen = values[FullscreenKey] as? Boolean ?: true,
             showPageNumbers = values[PageNumbersKey] as? Boolean ?: true,
             keepScreenAwake = values[KeepScreenAwakeKey] as? Boolean ?: true,
+            showBattery = values[ShowBatteryKey] as? Boolean ?: true,
             layout = ReaderLayout(
                 font = ReaderFont.entries.find { it.name == values[FontKey] } ?: ReaderFont.Publisher,
                 fontSize = (values[FontSizeKey] as? Int)?.takeIf(ReaderScale.FontSize::accepts) ?: ReaderScale.FontSize.default,
@@ -173,6 +179,7 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
         val FullscreenKey = booleanPreferencesKey("fullscreen_reading")
         val PageNumbersKey = booleanPreferencesKey("reader_show_page_numbers")
         val KeepScreenAwakeKey = booleanPreferencesKey("reader_keep_screen_awake")
+        val ShowBatteryKey = booleanPreferencesKey("reader_show_battery")
         val FontKey = stringPreferencesKey("reader_font")
         val FontSizeKey = intPreferencesKey("reader_font_size_percent")
         val WeightKey = stringPreferencesKey("reader_font_weight")
@@ -186,6 +193,7 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
         val ReaderKeys: List<Preferences.Key<*>> = listOf(
             ThemeKey, FullscreenKey, PageNumbersKey, FontKey, FontSizeKey, WeightKey, LineHeightKey,
             ParagraphKey, ScrollKey, HorizontalKey, VerticalKey, AlignmentKey, PublisherKey, KeepScreenAwakeKey,
+            ShowBatteryKey,
         )
     }
 }

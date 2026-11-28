@@ -124,6 +124,11 @@
     <string name="reader_page_number">%1$d / %2$d</string>
     <string name="reader_page_number_section_description">Page %1$d of %2$d in this section</string>
     <string name="reader_page_number_book_description">Page %1$d of %2$d</string>
+    <string name="reader_page_number_unavailable">— / —</string>
+    <string name="reader_show_battery_indicator">Show battery indicator</string>
+    <string name="reader_battery_indicator_hint">Displays battery level in the reader footer</string>
+    <string name="reader_battery_indicator_format">%1$d%%</string>
+    <string name="reader_battery_charging_description">%1$s, charging</string>
     <string name="reader_fullscreen_next_open">Applies the next time you open a book.</string>
     <string name="reader_settings">Reader settings</string>
     <string name="reader_theme_sample">Aa</string>

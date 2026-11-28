@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -72,6 +73,7 @@ import com.artemis.ebookreader.data.preferences.ReaderAlignment
 import com.artemis.ebookreader.data.preferences.ReaderAppearanceSettings
 import com.artemis.ebookreader.data.preferences.ReaderFont
 import com.artemis.ebookreader.data.preferences.ReaderLayout
+import com.artemis.ebookreader.data.preferences.ReaderPalette
 import com.artemis.ebookreader.data.preferences.ReaderScale
 import com.artemis.ebookreader.data.preferences.ReaderTheme
 import com.artemis.ebookreader.data.preferences.ReaderWeight
@@ -154,10 +156,13 @@ internal fun ReadingPreferences(
     }
 
     val current = preferences ?: return
+    val systemDark = isSystemInDarkTheme()
+    val palette = current.theme.resolve(systemDark)
     fun edit(change: (ReaderLayout) -> ReaderLayout) = save { settings.updateLayout(change) }
     fun setTheme(theme: ReaderTheme) = save { settings.setTheme(theme) }
     fun setFullscreen(enabled: Boolean) = save { settings.setFullscreen(enabled) }
     fun setPageNumbers(enabled: Boolean) = save { settings.setShowPageNumbers(enabled) }
+    fun setBatteryIndicator(enabled: Boolean) = save { settings.setShowBattery(enabled) }
     fun setKeepScreenAwake(enabled: Boolean) = save { settings.setKeepScreenAwake(enabled) }
 
     if (inReader) Column(modifier.fillMaxWidth()) {
@@ -184,15 +189,16 @@ internal fun ReadingPreferences(
                 ) {
                     when (displayedTab) {
                         ReadingPreferenceTab.Appearance -> AppearanceOptions(
-                            current.theme, current.fullscreen, current.showPageNumbers, inReader,
+                            current.theme, current.fullscreen, current.showPageNumbers, current.showBattery, inReader,
                             onTheme = ::setTheme,
                             onFullscreen = ::setFullscreen,
                             onPageNumbers = ::setPageNumbers,
+                            onBatteryIndicator = ::setBatteryIndicator,
                         )
-                        ReadingPreferenceTab.Text -> if (reflowable) TextOptions(current.layout, ::edit) else FixedLayoutNote()
+                        ReadingPreferenceTab.Text -> if (reflowable) TextOptions(current.layout, ::edit, palette = palette) else FixedLayoutNote()
                         ReadingPreferenceTab.Layout -> {
-                            if (reflowable) LayoutOptions(current.layout, verticalText, ::edit) else FixedLayoutNote()
-                            ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake)
+                            if (reflowable) LayoutOptions(current.layout, verticalText, ::edit, palette = palette) else FixedLayoutNote()
+                            ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake, inReader = true)
                         }
                     }
                     if (saveFailed) {
@@ -205,8 +211,9 @@ internal fun ReadingPreferences(
         SettingsGroup(R.string.appearance) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppearanceOptions(
-                    current.theme, current.fullscreen, current.showPageNumbers, inReader = false,
+                    current.theme, current.fullscreen, current.showPageNumbers, current.showBattery, inReader = false,
                     onTheme = ::setTheme, onFullscreen = ::setFullscreen, onPageNumbers = ::setPageNumbers,
+                    onBatteryIndicator = ::setBatteryIndicator,
                 )
             }
         }
@@ -261,10 +268,12 @@ private fun AppearanceOptions(
     theme: ReaderTheme,
     fullscreen: Boolean,
     showPageNumbers: Boolean,
+    showBattery: Boolean,
     inReader: Boolean,
     onTheme: (ReaderTheme) -> Unit,
     onFullscreen: (Boolean) -> Unit,
     onPageNumbers: (Boolean) -> Unit,
+    onBatteryIndicator: (Boolean) -> Unit,
 ) {
     Text(stringResource(R.string.reader_theme), style = MaterialTheme.typography.titleSmall)
     val systemDark = isSystemInDarkTheme()
@@ -303,25 +312,91 @@ private fun AppearanceOptions(
         }
     }
     if (!inReader) SettingsDivider()
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.reader_fullscreen)) },
-        supportingContent = if (inReader) ({ Text(stringResource(R.string.reader_fullscreen_next_open)) }) else null,
-        trailingContent = { Switch(checked = fullscreen, onCheckedChange = null) },
-        modifier = Modifier.toggleable(fullscreen, role = Role.Switch, onValueChange = onFullscreen),
-        colors = if (inReader) ListItemDefaults.colors() else ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
-    if (inReader) PageNumbersOption(showPageNumbers, onPageNumbers)
+    if (inReader) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.reader_fullscreen)) },
+                    supportingContent = { Text(stringResource(R.string.reader_fullscreen_next_open)) },
+                    trailingContent = { Switch(checked = fullscreen, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(fullscreen, role = Role.Switch, onValueChange = onFullscreen),
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+            }
+        }
+    } else {
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.reader_fullscreen)) },
+            supportingContent = null,
+            trailingContent = { Switch(checked = fullscreen, onCheckedChange = null) },
+            modifier = Modifier.toggleable(fullscreen, role = Role.Switch, onValueChange = onFullscreen),
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        )
+    }
+    if (inReader) PageNumbersOption(showPageNumbers, onPageNumbers, inReader = true)
+    if (inReader) BatteryIndicatorOption(showBattery, onBatteryIndicator, inReader = true)
 }
 
 @Composable
-private fun PageNumbersOption(showPageNumbers: Boolean, onPageNumbers: (Boolean) -> Unit, grouped: Boolean = false) {
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.reader_show_page_numbers)) },
-        supportingContent = { Text(stringResource(R.string.reader_page_numbers_hint)) },
-        trailingContent = { Switch(checked = showPageNumbers, onCheckedChange = null) },
-        modifier = Modifier.toggleable(showPageNumbers, role = Role.Switch, onValueChange = onPageNumbers),
-        colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
-    )
+private fun PageNumbersOption(showPageNumbers: Boolean, onPageNumbers: (Boolean) -> Unit, grouped: Boolean = false, inReader: Boolean = false) {
+    if (inReader) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.reader_show_page_numbers)) },
+                    supportingContent = { Text(stringResource(R.string.reader_page_numbers_hint)) },
+                    trailingContent = { Switch(checked = showPageNumbers, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(showPageNumbers, role = Role.Switch, onValueChange = onPageNumbers),
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+            }
+        }
+    } else {
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.reader_show_page_numbers)) },
+            supportingContent = { Text(stringResource(R.string.reader_page_numbers_hint)) },
+            trailingContent = { Switch(checked = showPageNumbers, onCheckedChange = null) },
+            modifier = Modifier.toggleable(showPageNumbers, role = Role.Switch, onValueChange = onPageNumbers),
+            colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
+        )
+    }
+}
+
+@Composable
+private fun BatteryIndicatorOption(showBattery: Boolean, onBatteryIndicator: (Boolean) -> Unit, grouped: Boolean = false, inReader: Boolean = false) {
+    if (inReader) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.reader_show_battery_indicator)) },
+                    supportingContent = { Text(stringResource(R.string.reader_battery_indicator_hint)) },
+                    trailingContent = { Switch(checked = showBattery, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(showBattery, role = Role.Switch, onValueChange = onBatteryIndicator),
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+            }
+        }
+    } else {
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.reader_show_battery_indicator)) },
+            supportingContent = { Text(stringResource(R.string.reader_battery_indicator_hint)) },
+            trailingContent = { Switch(checked = showBattery, onCheckedChange = null) },
+            modifier = Modifier.toggleable(showBattery, role = Role.Switch, onValueChange = onBatteryIndicator),
+            colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
+        )
+    }
 }
 
 @Composable
@@ -329,37 +404,57 @@ private fun ReadingBehaviorOptions(
     keepScreenAwake: Boolean,
     onKeepScreenAwakeChange: (Boolean) -> Unit,
     grouped: Boolean = false,
+    inReader: Boolean = false,
 ) {
     Text(stringResource(R.string.reader_behavior), style = MaterialTheme.typography.titleSmall)
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.reader_keep_screen_awake)) },
-        supportingContent = { Text(stringResource(R.string.reader_keep_screen_awake_hint)) },
-        trailingContent = { Switch(checked = keepScreenAwake, onCheckedChange = null) },
-        modifier = Modifier.toggleable(keepScreenAwake, role = Role.Switch) { value ->
-            onKeepScreenAwakeChange(value)
-        },
-        colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
-    )
+    if (inReader) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.reader_keep_screen_awake)) },
+                    supportingContent = { Text(stringResource(R.string.reader_keep_screen_awake_hint)) },
+                    trailingContent = { Switch(checked = keepScreenAwake, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(keepScreenAwake, role = Role.Switch) { value ->
+                        onKeepScreenAwakeChange(value)
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+            }
+        }
+    } else {
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.reader_keep_screen_awake)) },
+            supportingContent = { Text(stringResource(R.string.reader_keep_screen_awake_hint)) },
+            trailingContent = { Switch(checked = keepScreenAwake, onCheckedChange = null) },
+            modifier = Modifier.toggleable(keepScreenAwake, role = Role.Switch) { value ->
+                onKeepScreenAwakeChange(value)
+            },
+            colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
+        )
+    }
 }
 
 @Composable
-private fun TextOptions(layout: ReaderLayout, edit: ((ReaderLayout) -> ReaderLayout) -> Unit, grouped: Boolean = false) {
+private fun TextOptions(layout: ReaderLayout, edit: ((ReaderLayout) -> ReaderLayout) -> Unit, grouped: Boolean = false, palette: ReaderPalette? = null) {
     ChoiceMenu(R.string.reader_font_family, layout.font, ReaderFont.entries,
         label = { stringResource(it.label) }, preview = { it.preview() }, markSelection = true,
     ) { value -> edit { it.copy(font = value) } }
     if (grouped) SettingsDivider()
     ScaleControl(R.string.reader_font_size, ReaderScale.FontSize, layout.fontSize, R.string.reader_percent,
-        incrementButtons = true) { value -> edit { it.copy(fontSize = requireNotNull(value)) } }
+        incrementButtons = true, palette = palette) { value -> edit { it.copy(fontSize = requireNotNull(value)) } }
     if (grouped) SettingsDivider()
     ChoiceMenu(R.string.reader_font_weight, layout.fontWeight, ReaderWeight.entries,
         label = { stringResource(it.label()) }) { value -> edit { it.copy(fontWeight = value) } }
     if (grouped) SettingsDivider()
-    if (layout.publisherStyles) PublisherOverrideNote()
     ScaleControl(R.string.reader_line_spacing, ReaderScale.LineHeight, layout.lineHeight, R.string.reader_multiplier,
-        enabled = !layout.publisherStyles, canUseDefault = true) { value -> edit { it.copy(lineHeight = value) } }
+        enabled = !layout.publisherStyles, canUseDefault = true, palette = palette) { value -> edit { it.copy(lineHeight = value) } }
     if (grouped) SettingsDivider()
     ScaleControl(R.string.reader_paragraph_spacing, ReaderScale.ParagraphSpacing, layout.paragraphSpacing, R.string.reader_em,
-        enabled = !layout.publisherStyles, canUseDefault = true) { value -> edit { it.copy(paragraphSpacing = value) } }
+        enabled = !layout.publisherStyles, canUseDefault = true, palette = palette) { value -> edit { it.copy(paragraphSpacing = value) } }
 }
 
 @Composable
@@ -385,18 +480,18 @@ private fun PublisherStylesCard(
 }
 
 @Composable
-private fun LayoutOptions(layout: ReaderLayout, verticalText: Boolean, edit: ((ReaderLayout) -> ReaderLayout) -> Unit, grouped: Boolean = false) {
+private fun LayoutOptions(layout: ReaderLayout, verticalText: Boolean, edit: ((ReaderLayout) -> ReaderLayout) -> Unit, grouped: Boolean = false, palette: ReaderPalette? = null) {
     ChoiceMenu(R.string.reader_reading_mode, layout.scroll || verticalText, listOf(false, true),
         label = { stringResource(if (it) R.string.reader_continuous else R.string.reader_paginated) },
         enabled = !verticalText) { value ->
         edit { it.copy(scroll = value) }
     }
     if (verticalText) Text(stringResource(R.string.reader_vertical_text_note), style = MaterialTheme.typography.bodySmall)
-    ScaleControl(R.string.reader_horizontal_margin, ReaderScale.HorizontalMargins, layout.horizontalMargins, R.string.reader_percent) { value ->
+    ScaleControl(R.string.reader_horizontal_margin, ReaderScale.HorizontalMargins, layout.horizontalMargins, R.string.reader_percent, palette = palette) { value ->
         edit { it.copy(horizontalMargins = requireNotNull(value)) }
     }
     if (grouped) SettingsDivider()
-    ScaleControl(R.string.reader_vertical_margin, ReaderScale.VerticalMargins, layout.verticalMargins, R.string.reader_dp) { value ->
+    ScaleControl(R.string.reader_vertical_margin, ReaderScale.VerticalMargins, layout.verticalMargins, R.string.reader_dp, palette = palette) { value ->
         edit { it.copy(verticalMargins = requireNotNull(value)) }
     }
     if (grouped) SettingsDivider()
@@ -448,6 +543,7 @@ private fun ScaleControl(
     enabled: Boolean = true,
     canUseDefault: Boolean = false,
     incrementButtons: Boolean = false,
+    palette: ReaderPalette? = null,
     onChange: (Int?) -> Unit,
 ) {
     var preview by remember { mutableStateOf<Int?>(null) }
@@ -475,10 +571,16 @@ private fun ScaleControl(
                 TextButton(onClick = { onChange((position - scale.step).coerceAtLeast(scale.min)) },
                     modifier = Modifier.heightIn(min = 48.dp), enabled = position > scale.min) { Text("A−") }
             }
-            Slider(value = position.toFloat(), onValueChange = { preview = it.roundToInt() },
-                onValueChangeFinished = { preview?.let(onChange); preview = null }, enabled = enabled,
+            Slider(
+                value = position.toFloat(),
+                onValueChange = { preview = it.roundToInt() },
+                onValueChangeFinished = { preview?.let(onChange); preview = null },
+                enabled = enabled,
+                colors = readerSliderColors(palette),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label },
-                valueRange = scale.min.toFloat()..scale.max.toFloat(), steps = (scale.max - scale.min) / scale.step - 1)
+                valueRange = scale.min.toFloat()..scale.max.toFloat(),
+                steps = (scale.max - scale.min) / scale.step - 1
+            )
             if (incrementButtons) {
                 TextButton(onClick = { onChange((position + scale.step).coerceAtMost(scale.max)) },
                     modifier = Modifier.heightIn(min = 48.dp), enabled = position < scale.max) { Text("A+") }
@@ -498,9 +600,14 @@ private fun FixedLayoutNote() {
 }
 
 @Composable
-private fun PublisherOverrideNote() {
-    Text(stringResource(R.string.reader_publisher_styles_hint), style = MaterialTheme.typography.bodySmall)
-}
+private fun readerSliderColors(palette: ReaderPalette? = null) = SliderDefaults.colors(
+    activeTrackColor = palette?.let { Color(it.sliderThumb) } ?: MaterialTheme.colorScheme.primary,
+    inactiveTrackColor = palette?.let { Color(it.sliderInactiveTrack) } ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+    thumbColor = palette?.let { Color(it.sliderThumb) } ?: MaterialTheme.colorScheme.primary,
+    disabledActiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+    disabledInactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+    disabledThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+)
 
 @Composable
 private fun ReaderFont.preview(): FontFamily? = when (this) {

@@ -75,6 +75,7 @@ internal fun ReaderColors(palette: ReaderPalette, content: @Composable () -> Uni
                 onSurface = text,
                 surfaceVariant = background,
                 onSurfaceVariant = text,
+                surfaceContainerLow = background,
                 surfaceContainerHigh = background,
                 surfaceContainerHighest = lerp(background, text, 0.10f),
                 background = background,
@@ -97,8 +98,13 @@ internal fun ReaderTopControls(
     onHidden: () -> Unit,
 ) {
     FloatingReaderPanel(visible, slideDirection = -1, onHidden) {
-        Row(Modifier.padding(top = 4.dp, end = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, enabled = visible, colors = readerIconButtonColors()) {
+        Row(Modifier.padding(top = 5.dp, end = 14.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.sizeIn(minWidth = 56.dp),
+                enabled = visible,
+                colors = readerIconButtonColors(),
+            ) {
                 Icon(painterResource(R.drawable.ic_back), stringResource(R.string.navigate_back))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {

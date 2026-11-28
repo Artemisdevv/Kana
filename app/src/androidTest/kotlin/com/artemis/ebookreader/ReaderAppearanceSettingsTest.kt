@@ -95,7 +95,7 @@ class ReaderAppearanceSettingsTest {
         Unit
     }
     @Test
-    fun globalAppearanceAndPageNumbersSurviveADataStoreReopen() = runBlocking {
+    fun globalAppearanceAndFooterPreferencesSurviveADataStoreReopen() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File(context.cacheDir, "${UUID.randomUUID()}.preferences_pb")
         try {
@@ -104,15 +104,16 @@ class ReaderAppearanceSettingsTest {
                 settings.setTheme(ReaderTheme.WarmPaper)
                 settings.setFullscreen(false)
                 settings.setShowPageNumbers(false)
+                settings.setShowBattery(false)
             }
             withSettings(file) { settings ->
                 assertEquals(
-                    ReaderAppearance(ReaderTheme.WarmPaper, fullscreen = false, showPageNumbers = false),
+                    ReaderAppearance(ReaderTheme.WarmPaper, fullscreen = false, showPageNumbers = false, showBattery = false),
                     settings.appearance.filterNotNull().first(),
                 )
                 settings.setTheme(ReaderTheme.AmoledBlack)
                 assertEquals(
-                    ReaderAppearance(ReaderTheme.AmoledBlack, fullscreen = false, showPageNumbers = false),
+                    ReaderAppearance(ReaderTheme.AmoledBlack, fullscreen = false, showPageNumbers = false, showBattery = false),
                     settings.appearance.filterNotNull().first { it.theme == ReaderTheme.AmoledBlack },
                 )
             }
