@@ -183,6 +183,7 @@
     <string name="book_protected">This EPUB uses unsupported copy protection.</string>
     <string name="book_too_large">This EPUB exceeds the supported size limit.</string>
     <string name="book_unreadable">Could not access this book. Check the file and available device storage.</string>
+    <string name="books_import_summary">%1$d imported, %2$d duplicates skipped, %3$d failed</string>
     <string name="book_missing">The book file is missing. Import the original EPUB again from Library to resume.</string>
     <string name="file_missing_label">File missing</string>
     <string name="untitled_book">Untitled book</string>

@@ -183,8 +183,12 @@ internal fun ReaderShell(
     val historyRemovedMessage = stringResource(R.string.history_removed)
     val historyUpdateFailedMessage = stringResource(R.string.history_update_failed)
     val undoLabel = stringResource(R.string.undo)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(library::importBook)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        when (uris.size) {
+            0 -> Unit
+            1 -> library.importBook(uris.single())
+            else -> library.importBooks(uris)
+        }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val bookId = pendingExport
@@ -200,6 +204,17 @@ internal fun ReaderShell(
         library.exportDirectoryPicked(directory, librarySearch, defaultExportName)
     }
     val messageId = message
+    val importSummaryState by library.importSummary.collectAsStateWithLifecycle()
+    val currentSummary = importSummaryState
+    if (currentSummary != null) {
+        val text = stringResource(
+            R.string.books_import_summary, currentSummary.imported, currentSummary.duplicate, currentSummary.failed,
+        )
+        LaunchedEffect(currentSummary, text) {
+            snackbar.showSnackbar(text)
+            library.importSummaryShown(currentSummary)
+        }
+    }
     if (messageId != null) {
         val text = stringResource(messageId)
         LaunchedEffect(messageId, text) {

@@ -42,6 +42,9 @@ import org.readium.r2.shared.util.use
 internal enum class ImportResult { Added, Duplicate, Relinked }
 internal enum class RenameResult { Renamed, InvalidName, Conflict, Missing }
 internal data class DeleteResult(val digest: String, val cleanupPending: Boolean)
+internal data class ImportSummary(val added: Int, val duplicate: Int, val relinked: Int, val failed: Int) {
+    val imported: Int get() = added + relinked
+}
 internal class DeleteFailure(val recoveryPending: Boolean, cause: Exception) : IOException(cause)
 internal class ExportFailure(val cleanupFailed: Boolean, cause: Exception) : IOException(cause)
 internal class ExportCancelled(val cleanupFailed: Boolean, reason: CancellationException) : CancellationException(reason.message) {
@@ -389,6 +392,27 @@ internal class LibraryRepository(
             null
         }
         importBook(name) { resolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable) }
+    }
+
+    suspend fun importBooks(uris: List<Uri>): ImportSummary = withContext(Dispatchers.IO) {
+        var added = 0
+        var duplicate = 0
+        var relinked = 0
+        var failed = 0
+        for (uri in uris) {
+            try {
+                when (importBook(uri)) {
+                    ImportResult.Added -> added++
+                    ImportResult.Duplicate -> duplicate++
+                    ImportResult.Relinked -> relinked++
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed++
+            }
+        }
+        ImportSummary(added, duplicate, relinked, failed)
     }
 
     suspend fun importBook(sourceName: String?, source: () -> InputStream): ImportResult =
