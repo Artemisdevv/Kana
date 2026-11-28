@@ -1,0 +1,6 @@
+﻿<resources>
+    <color name="kana_launcher_debug_background">#173F8A</color>
+    <color name="kana_brand_tile">@color/kana_launcher_debug_background</color>
+    <bool name="kana_brand_uses_artwork_colors">true</bool>
+    <drawable name="kana_brand_foreground">@drawable/kana_foreground_debug</drawable>
+</resources>

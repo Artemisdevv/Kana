@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -205,6 +208,7 @@ private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPa
 
 @Composable
 private fun SettingsBrand(version: String, @StringRes description: Int? = null) {
+    val useArtworkColors = LocalContext.current.resources.getBoolean(R.bool.kana_brand_uses_artwork_colors)
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -214,11 +218,12 @@ private fun SettingsBrand(version: String, @StringRes description: Int? = null) 
             Modifier.height(120.dp),
             contentAlignment = Alignment.Center,
         ) {
+            Box(Modifier.size(96.dp).background(colorResource(R.color.kana_brand_tile), RoundedCornerShape(24.dp)))
             Image(
-                painter = painterResource(R.drawable.kana_foreground),
+                painter = painterResource(R.drawable.kana_brand_foreground),
                 contentDescription = null,
                 modifier = Modifier.size(144.dp),
-                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
+                colorFilter = if (useArtworkColors) null else ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
             )
         }
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })

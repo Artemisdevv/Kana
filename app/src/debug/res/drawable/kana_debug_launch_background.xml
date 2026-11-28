@@ -1,0 +1,5 @@
+﻿<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/kana_launcher_debug_background" />
+    <item android:drawable="@drawable/kana_foreground_debug"
+        android:width="144dp" android:height="144dp" android:gravity="center" />
+</layer-list>

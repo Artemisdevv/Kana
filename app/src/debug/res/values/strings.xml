@@ -1,0 +1,21 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kana Debug</string>
+    <string name="library_bulk_delete_confirm">This removes Kana Debug’s imported copies, covers, reading progress, History entries, and bookmarks. Your original files will be kept.</string>
+    <string name="library_bulk_recovery">Kana Debug will retry restoring staged files.</string>
+    <string name="library_rename_hint">This changes the file name shown by Kana Debug and suggested for exports. The embedded book title stays the same.</string>
+    <string name="library_delete_confirm">This removes Kana Debug’s imported copy, reading progress, History entry, and bookmarks. Your original file will be kept.</string>
+    <string name="library_delete_pending_recovery">Could not complete deletion or restore a staged file. Kana Debug will retry recovery.</string>
+    <string name="library_deleted_pending_cleanup">Book removed from Library. Kana Debug will retry removing its staged files.</string>
+    <string name="storage_overview">Kana Debug storage usage</string>
+    <string name="storage_scope">Measures regular files in Kana Debug’s private storage. Installed app files and storage managed outside that folder are excluded.</string>
+    <string name="storage_check_summary">Check the catalog against the files stored by Kana Debug</string>
+    <string name="storage_pending_guidance">Kana Debug checks staged deletions during recovery. Unresolved files are kept.</string>
+    <string name="settings_about">About Kana Debug</string>
+    <string name="app_amoled_summary">Applies only when Kana Debug is in dark mode.</string>
+    <string name="update_automatic_summary">Check about once a day when you open Kana Debug</string>
+    <string name="update_current">Kana Debug is up to date</string>
+    <string name="update_permission_required">Allow Kana Debug to install unknown apps in Android settings, then return here to install the update.</string>
+    <string name="update_metadata_error">Kana Debug could not read the release metadata.</string>
+    <string name="update_storage_error">Kana Debug could not save the update. Check available device storage.</string>
+</resources>

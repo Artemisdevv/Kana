@@ -1,0 +1,6 @@
+﻿<resources>
+    <style name="Theme.EBookReader.DebugLaunch" parent="Theme.EBookReader">
+        <item name="android:windowSplashScreenBackground">@color/kana_launcher_debug_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/kana_foreground_debug</item>
+    </style>
+</resources>

@@ -1,0 +1,5 @@
+﻿<resources>
+    <color name="kana_brand_tile">@android:color/transparent</color>
+    <bool name="kana_brand_uses_artwork_colors">false</bool>
+    <drawable name="kana_brand_foreground">@drawable/kana_foreground</drawable>
+</resources>
