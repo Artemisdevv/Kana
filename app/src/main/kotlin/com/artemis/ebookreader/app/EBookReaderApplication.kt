@@ -36,10 +36,11 @@ internal class EBookReaderApplication : Application() {
         val files = UpdateFiles(File(filesDir, UpdateFiles.directoryName), packages, http)
         UpdateController(UpdateSettings(readerAppearanceStore), packages, GithubReleases(http), files, scope)
     }
-    val library by lazy {
-        val database = Room.databaseBuilder(this, LibraryDatabase::class.java, LibraryDatabaseName).build()
-        LibraryRepository(this, database.libraryDao())
+    private val database by lazy {
+        Room.databaseBuilder(this, LibraryDatabase::class.java, LibraryDatabaseName).build()
     }
+    val library by lazy { LibraryRepository(this, database.libraryDao()) }
+    val paginationCache by lazy { database.paginationCacheDao() }
 
     override fun onCreate() {
         super.onCreate()

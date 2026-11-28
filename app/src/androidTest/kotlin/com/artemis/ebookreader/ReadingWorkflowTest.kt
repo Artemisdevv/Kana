@@ -729,6 +729,52 @@ class ReadingWorkflowTest {
         assertEquals(state, database.libraryDao().readingState("existing"))
     }
 
+    @Test
+    fun v5MigrationPreservesReadingDataAndCreatesAnEmptyPaginationCache() = runBlocking {
+        database.close()
+        val digest = "c".repeat(64)
+        val locator = SavedLocation(
+            Locator(checkNotNull(Url("chapter.xhtml")), MediaType.XHTML),
+            layout = "legacy-layout",
+        ).encode(digest)
+        createLegacyDatabase(5) {
+            execSQL("INSERT INTO imported_files VALUES (?, 'epub', 10, 'PRESENT')", arrayOf(digest))
+            execSQL(
+                "INSERT INTO books VALUES ('legacy', ?, 'Existing book', '[]', NULL, NULL, NULL, 'Book.epub', 1)",
+                arrayOf(digest),
+            )
+            execSQL("INSERT INTO reading_state VALUES ('legacy', 200, 150, ?, 'Chapter', 0.5, NULL)", arrayOf(locator))
+            execSQL("INSERT INTO bookmarks VALUES ('marker','legacy','key',?,'Chapter','Excerpt',100,0,NULL,NULL)", arrayOf(locator))
+            execSQL(
+                "INSERT INTO highlights VALUES ('highlight','legacy','range',?,'Passage','Chapter','yellow','Note',100,150,0,0.5)",
+                arrayOf(locator),
+            )
+        }
+        openDatabase()
+        val dao = database.libraryDao()
+        val cache = database.paginationCacheDao()
+        assertEquals(digest, library.history.first().single().book.assetSha256)
+        assertEquals("PRESENT", dao.file(digest)?.state)
+        val reading = checkNotNull(dao.readingState("legacy"))
+        assertEquals(locator, reading.locator)
+        assertEquals(150L, reading.positionUpdatedAt)
+        assertEquals(200L, reading.lastReadAt)
+        assertEquals(locator, dao.bookmarks("legacy").first().single().locator)
+        val highlight = dao.highlights("legacy").first().single()
+        assertEquals("Passage", highlight.selectedText)
+        assertEquals("Note", highlight.note)
+
+        database.openHelper.readableDatabase.query("SELECT COUNT(*) FROM pagination_cache").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
+        cache.append(digest, "test-layout", "", "3,")
+        cache.append(digest, "test-layout", "3,", "3,5,")
+        cache.append(digest, "test-layout", "3,", "3,7,")
+        cache.discard(digest, "test-layout", "3,")
+        assertEquals("3,5,", cache.read(digest, "test-layout"))
+    }
+
     private fun createLegacyDatabase(version: Int, seed: SQLiteDatabase.() -> Unit) {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schema = assets.open("${LibraryDatabase::class.java.name}/$version.json").bufferedReader().use {
