@@ -49,7 +49,12 @@ internal class EpubEngine(context: Context) {
             val opened = opener.open(
                 asset,
                 allowUserInteraction = false,
-                onCreatePublication = { if (paginated) addPaginatedChapterBreaks() },
+                onCreatePublication = {
+                    if (paginated) {
+                        addPaginatedChapterBreaks()
+                        container = ReaderResourceContainer(container)
+                    }
+                },
             )
                 .getOrElse { throw BookFailure(BookProblem.Corrupt) }
             publication = opened

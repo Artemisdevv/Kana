@@ -775,6 +775,16 @@ class ReadingWorkflowTest {
         assertEquals("3,5,", cache.read(digest, "test-layout"))
     }
 
+    @Test
+    fun aResourceRetainedByTheWebViewRejectsReadsAfterPublicationClose() = runBlocking {
+        val bytes = epub("Closed resource")
+        assertEquals(ImportResult.Added, library.importBook("quit.epub") { bytes.inputStream() })
+        val book = library.library.first().single().book
+        val opened = library.openBook(book.bookId)
+        val resource = opened.use { checkNotNull(it.publication.get(it.publication.readingOrder.first())) }
+        resource.use { assertNull(it.read().getOrNull()) }
+    }
+
     private fun createLegacyDatabase(version: Int, seed: SQLiteDatabase.() -> Unit) {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schema = assets.open("${LibraryDatabase::class.java.name}/$version.json").bufferedReader().use {
