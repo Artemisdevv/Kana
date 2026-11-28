@@ -231,11 +231,7 @@ internal class ReaderActivity : FragmentActivity() {
         }
         root.hasSelection = { selectionMenu != null }
         root.onInitialSelection = { webView ->
-            if (webView.isHapticFeedbackEnabled) {
-                root.logReaderHaptic { "selection skipped=native_enabled" }
-            } else {
-                performReaderHaptic("selection")
-            }
+            if (!webView.isHapticFeedbackEnabled) performReaderHaptic()
         }
         root.onSelectionAnchor = { session, anchor ->
             if (selectionMenu?.session != session) {
@@ -631,16 +627,12 @@ internal class ReaderActivity : FragmentActivity() {
             val selection = withTimeoutOrNull(1000) {
                 reader.currentSelection()?.locator
             }
-            if (!session.finish()) {
-                readerRoot.logReaderHaptic { "selection_action skipped=session_ended" }
-                return@launch
-            }
+            if (!session.finish()) return@launch
             reader.clearSelection()
             hideControlsForPassage()
             when {
                 allowEmpty -> action(selection ?: reader.currentLocator.value.copy(text = Locator.Text()))
                 selection == null || selection.text.highlight.isNullOrBlank() -> {
-                    readerRoot.logReaderHaptic { "selection_action skipped=selection_missing" }
                     showHighlightFeedback(R.string.highlight_selection_missing)
                 }
                 else -> action(selection)
@@ -677,7 +669,7 @@ internal class ReaderActivity : FragmentActivity() {
                 app.library.setHighlightNote(bookId, existing.record.highlightId, note)
             } else {
                 val applied = app.library.saveHighlight(bookId, draft.locator, draft.chapter, draft.spineIndex, color, note)
-                confirmReaderAction("highlight_apply", applied)
+                confirmReaderAction(applied)
                 true
             }
             if (changed) showHighlightFeedback(if (note == null) R.string.highlight_saved else R.string.highlight_note_saved)
@@ -707,37 +699,24 @@ internal class ReaderActivity : FragmentActivity() {
         closeHighlightMenu()
         writeHighlight {
             val applied = app.library.setHighlightColor(entry.record.bookId, entry.record.highlightId, color)
-            confirmReaderAction("highlight_color", applied)
+            confirmReaderAction(applied)
             if (applied) {
                 showHighlightFeedback(R.string.highlight_saved)
             }
         }
     }
 
-    private fun confirmReaderAction(event: String, changed: Boolean) {
-        if (changed) performReaderHaptic(event)
-        else readerRoot.logReaderHaptic { "$event skipped=no_persisted_change" }
+    private fun confirmReaderAction(changed: Boolean) {
+        if (changed) performReaderHaptic()
     }
 
-    private fun performReaderHaptic(event: String) {
-        // Use the attached reader surface. Readium disables haptics on the page WebView.
+    private fun performReaderHaptic() {
+        // Readium disables feedback on the WebView. Use the attached reader surface.
         val root = readerRoot
-        val mainThread = Looper.getMainLooper().isCurrentThread
-        val state = lifecycle.currentState
-        val skipped = when {
-            !mainThread -> "off_main_thread"
-            isFinishing || isDestroyed || !state.isAtLeast(Lifecycle.State.RESUMED) -> "inactive_reader"
-            !root.isAttachedToWindow || !root.isShown -> "reader_view_unavailable"
-            else -> null
-        }
-        // Match the library's pulse and let Android apply the user's touch feedback settings.
-        val accepted = if (skipped == null) {
+        if (Looper.getMainLooper().isCurrentThread && !isFinishing && !isDestroyed &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && root.isAttachedToWindow && root.isShown
+        ) {
             ViewCompat.performHapticFeedback(root, HapticFeedbackConstantsCompat.LONG_PRESS)
-        } else null
-        root.logReaderHaptic {
-            "$event accepted=$accepted skipped=$skipped main=$mainThread lifecycle=$state " +
-                "attached=${root.isAttachedToWindow} shown=${root.isShown} focused=${root.hasWindowFocus()} " +
-                "viewEnabled=${root.isHapticFeedbackEnabled} decorEnabled=${window.decorView.isHapticFeedbackEnabled}"
         }
     }
 
@@ -891,10 +870,7 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     private fun toggleBookmark() {
-        if (!bookmarkMatchReady || bookmarkWritePending || repositioning || isPageBeingDragged()) {
-            readerRoot.logReaderHaptic { "bookmark_toggle skipped=reader_not_ready_or_write_pending" }
-            return
-        }
+        if (!bookmarkMatchReady || bookmarkWritePending || repositioning || isPageBeingDragged()) return
         bookmarkAtLocation?.let { existing ->
             removeBookmark(existing)
             return
@@ -921,7 +897,6 @@ internal class ReaderActivity : FragmentActivity() {
                 displayedLocation?.matchesBookmarkFallback(location) != true ||
                 !reader.currentLocator.value.matchesBookmarkFallback(location) || layoutKey != layout
             ) {
-                readerRoot.logReaderHaptic { "bookmark_add skipped=location_changed" }
                 finishBookmarkChange()
                 showBookmarkFeedback(R.string.reader_bookmark_error)
                 return@launch
@@ -935,7 +910,7 @@ internal class ReaderActivity : FragmentActivity() {
                 if (displayedLocation?.matchesBookmarkFallback(location) == true) {
                     bookmarkAtLocation = ResolvedBookmark(record, SavedLocation.decode(record.locator, book.book.assetSha256) ?: saved)
                 }
-                confirmReaderAction("bookmark_add", inserted)
+                confirmReaderAction(inserted)
                 true
             }
         }
@@ -947,7 +922,7 @@ internal class ReaderActivity : FragmentActivity() {
         writeBookmark(R.string.reader_bookmark_removed, undo = bookmark.record) {
             val removed = app.library.removeBookmark(bookmark.record)
             if (bookmarkAtLocation == bookmark) bookmarkAtLocation = null
-            confirmReaderAction("bookmark_remove", removed)
+            confirmReaderAction(removed)
             removed
         }
     }
@@ -993,7 +968,7 @@ internal class ReaderActivity : FragmentActivity() {
             if (undo != null && result == SnackbarResult.ActionPerformed) {
                 writeBookmark(R.string.reader_bookmark_restored) {
                     val restored = app.library.restoreBookmarkWithResult(undo)
-                    confirmReaderAction("bookmark_restore", restored.inserted)
+                    confirmReaderAction(restored.inserted)
                     true
                 }
             }

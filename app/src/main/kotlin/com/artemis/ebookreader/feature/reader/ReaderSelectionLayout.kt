@@ -1,12 +1,10 @@
 package com.artemis.ebookreader.feature.reader
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
-import android.util.Log
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
@@ -17,13 +15,6 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-
-internal fun View.logReaderHaptic(message: () -> String) {
-    val tag = "KanaReaderHaptics"
-    if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 && Log.isLoggable(tag, Log.DEBUG)) {
-        Log.d(tag, message())
-    }
-}
 
 internal class ReaderSelectionSession(private val mode: ActionMode) {
     var active: Boolean = true
@@ -117,7 +108,6 @@ internal class ReaderSelectionLayout(context: Context, attrs: AttributeSet) : Fr
             return super.startActionModeForChild(originalView, callback, type)
         }
         if (!canShowSelection()) {
-            logReaderHaptic { "selection mode=passed_through webViewEnabled=${originalView.isHapticFeedbackEnabled}" }
             return super.startActionModeForChild(originalView, callback, type)
         }
         // Keep WebView's action-mode lifecycle and handle geometry. Suppress its menu items so
@@ -127,15 +117,9 @@ internal class ReaderSelectionLayout(context: Context, attrs: AttributeSet) : Fr
             private var initialPress = false
 
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-                if (!callback.onCreateActionMode(mode, menu)) {
-                    logReaderHaptic { "selection mode=rejected" }
-                    return false
-                }
+                if (!callback.onCreateActionMode(mode, menu)) return false
                 session = ReaderSelectionSession(mode)
                 initialPress = consumeSelectionPress()
-                logReaderHaptic {
-                    "selection mode=created initialPress=$initialPress webViewEnabled=${originalView.isHapticFeedbackEnabled}"
-                }
                 menu.clear()
                 return true
             }
