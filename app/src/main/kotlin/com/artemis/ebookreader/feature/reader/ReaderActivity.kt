@@ -1032,6 +1032,7 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     private fun readerNavigated() {
+        paginationEngine.onNavigation()
         if (highlightMenu != null) closeHighlightMenu()
         if (didDisplay && !repositioning && preferenceTab == null) customizationCheckpoint = null
     }

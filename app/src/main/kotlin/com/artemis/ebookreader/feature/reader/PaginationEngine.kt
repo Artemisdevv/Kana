@@ -111,6 +111,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
     private var worker: EpubNavigatorFragment? = null
     private var startJob: Job? = null
     private var lastPage: Page? = null
+    private var lastNavigationAt = 0L
     private var layoutListener: View.OnLayoutChangeListener? = null
     private var settingsJob: Job? = null
 
@@ -219,6 +220,10 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         return true
     }
 
+    fun onNavigation() {
+        lastNavigationAt = now()
+    }
+
     fun onPage(index: Int, count: Int, locator: Locator) {
         if (BuildConfig.DEBUG) onNativePage?.invoke(index, count, locator)
         if (count < 1 || index !in 0 until count) {
@@ -228,6 +233,12 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             return
         }
         val page = Page(index, count, locator)
+        val previous = lastPage
+        if (previous == null || previous.index != index ||
+            !previous.locator.href.removeFragment().isEquivalent(locator.href.removeFragment())
+        ) {
+            onNavigation()
+        }
         lastPage = page
         val source = binding ?: return
         val active = run ?: return requestStart()
@@ -235,6 +246,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
     }
 
     private fun validateVisible(source: Binding, active: Run, page: Page) {
+        if (active.measurements.isEmpty()) return
         val index = active.indexOf(page.locator.href)
         val resource = active.resources.getOrNull(index) ?: return
         val previous = active.latest
@@ -306,9 +318,8 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             check(active.indices.size == spine.size) {
                 "Repeated spine hrefs are ambiguous in Readium's public navigator"
             }
-            lastPage?.let { validateVisible(source, active, it) }
             loadCache(source, active)
-            active.visible.keys.toList().forEach { compare(source, active, it) }
+            lastPage?.let { validateVisible(source, active, it) }
             onUpdate?.invoke()
             coroutineContext.ensureActive()
             check(matches(source, active)) { "Visible layout changed during cache lookup" }
@@ -316,6 +327,8 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
                 finishMap(active, "Cache hit")
                 return
             }
+            awaitReaderIdle(active)
+            check(matches(source, active)) { "Visible layout changed before opening worker publication" }
             publication = source.open()
             check(publication.readingOrder.map { it.url().removeFragment() } == active.resources) {
                 "Worker reading order differs from the visible publication"
@@ -340,10 +353,12 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
                 },
             )
             val navigator = factory.instantiate(activity.classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
+            awaitReaderIdle(active)
             check(matches(source, active)) { "Visible layout changed before attaching worker" }
             attach(source, navigator)
             for (index in active.measurements.size until spine.size) {
                 val link = spine[index]
+                awaitReaderIdle(active)
                 coroutineContext.ensureActive()
                 check(matches(source, active) && navigator.settings.value == active.layout.settings) { "Effective layout changed or differs" }
                 active.status = "Measuring"
@@ -376,6 +391,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
                 check(failed == null) { "Readium reported a resource load failure: $failed" }
                 check(matches(source, active)) { "Visible layout changed before accepting count" }
                 active.measurements += result
+                if (active.measurements.size == 1) lastPage?.let { validateVisible(source, active, it) }
                 compare(source, active, index)
                 coroutineContext.ensureActive()
                 if (index < spine.lastIndex) savePrefix(source, active, result.count)
@@ -405,6 +421,14 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
                     if (run === active) onUpdate?.invoke()
                 }
             }
+        }
+    }
+
+    private suspend fun awaitReaderIdle(active: Run) {
+        while (true) {
+            val remaining = ReaderIdleWindow - (now() - maxOf(active.started, lastNavigationAt))
+            if (remaining <= 0) return
+            delay(remaining)
         }
     }
 
@@ -617,6 +641,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
 
     companion object {
         internal const val WorkerTag = "pagination-worker"
+        private const val ReaderIdleWindow = 850L
         private const val Tag = "KanaPagination"
         private val PackageBase = checkNotNull(AbsoluteUrl("https://readium_package/"))
         private fun now() = SystemClock.elapsedRealtime()

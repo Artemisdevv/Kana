@@ -102,14 +102,21 @@ class LibraryLayoutSettingsTest {
                     assertTrue(longBounds.height() in (25 * density).toInt()..(40 * density).toInt())
                     val coverX = longBounds.centerX()
                     val coverY = longBounds.top - (longBounds.width() * 0.75f + 5 * density).toInt()
-                    val screenshot = checkNotNull(automation.takeScreenshot())
-                    try {
-                        val background = screenshot.getPixel(coverX - longBounds.width() / 3, coverY)
-                        assertTrue((-8..8).any { dx ->
-                            (-8..8).any { dy -> screenshot.getPixel(coverX + dx, coverY + dy) != background }
-                        })
-                    } finally {
-                        screenshot.recycle()
+                    // Accessibility exposes the labels before the animated grid has finished drawing.
+                    withTimeout(5_000) {
+                        var coverDrawn: Boolean
+                        do {
+                            val screenshot = checkNotNull(automation.takeScreenshot())
+                            coverDrawn = try {
+                                val background = screenshot.getPixel(coverX - longBounds.width() / 3, coverY)
+                                (-8..8).any { dx ->
+                                    (-8..8).any { dy -> screenshot.getPixel(coverX + dx, coverY + dy) != background }
+                                }
+                            } finally {
+                                screenshot.recycle()
+                            }
+                            if (!coverDrawn) delay(80)
+                        } while (!coverDrawn)
                     }
                     automation.executeShellCommand("input tap $coverX $coverY").close()
                     withTimeout(5_000) { while (opened.get() == null) delay(80) }

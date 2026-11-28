@@ -34,7 +34,7 @@ In Kana, use **Settings → Updates → Check for updates** to look for a newer 
 
 ## Features
 
-- Import EPUBs through the system file picker
+- Import one or more EPUBs through the system file picker
 - Deduplication: byte-identical books share one Library entry
 - Library in grid or list view, with search and sort
 - Continue reading from Home and reading history
@@ -42,7 +42,8 @@ In Kana, use **Settings → Updates → Check for updates** to look for a newer 
 - Table of contents and bookmarks
 - Highlights with notes, colors, copy, and dictionary lookup
 - Customizable fonts, sizes, spacing, margins, and alignment
-- Reader themes, fullscreen mode, and page numbers
+- Reader themes, fullscreen mode, and an optional battery indicator
+- Full-book page numbers for reflowable EPUBs once pagination completes
 - System light/dark theme and Material You colors
 - Offline dictionary (WordNet) and online dictionary (Wiktionary)
 - Export books to a directory
