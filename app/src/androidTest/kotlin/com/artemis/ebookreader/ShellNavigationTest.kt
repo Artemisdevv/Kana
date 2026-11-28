@@ -100,6 +100,8 @@ class ShellNavigationTest {
 
             clickSettingsRow(instrumentation.targetContext.getString(R.string.settings_about), "Preferences", "Data & storage", "General")
             awaitNode { it.text?.toString() == "Free and open-source EPUB reader for Android." }
+            val versionLabel = instrumentation.targetContext.getString(R.string.settings_brand_version, BuildConfig.VERSION_NAME)
+            awaitNode { it.text?.toString() == versionLabel }
             clickSettingsRow("Open-source licenses", "Application information", "Links", "License")
             awaitNode { it.text?.toString() == "Core libraries" }
             automation.executeShellCommand("input keyevent KEYCODE_BACK").close()

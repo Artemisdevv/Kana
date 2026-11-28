@@ -22,6 +22,8 @@ Minimum supported Android version: API 24 (Android 7.0 Nougat).
 Releases are published on [GitHub Releases](https://github.com/Artemisdevv/Kana/releases).
 In Kana, use **Settings → Updates → Check for updates** to look for a newer release. Automatic checks are enabled by default. Downloads and installation require your approval.
 
+See the [changelog](CHANGELOG.md) for what changed in each documented version.
+
 ## Screenshots
 
 <p align="center">
