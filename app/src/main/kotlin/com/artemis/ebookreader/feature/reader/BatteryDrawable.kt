@@ -41,25 +41,27 @@ internal class BatteryDrawable private constructor(
         invalidateSelf()
     }
 
-    override fun getIntrinsicWidth(): Int = (20f * density).toInt()
-    override fun getIntrinsicHeight(): Int = (11f * density).toInt()
+    override fun getIntrinsicWidth(): Int = (22f * density).toInt()
+    override fun getIntrinsicHeight(): Int = (12f * density).toInt()
 
-    private val strokeWidth = 2f * density
-    private val bodyRadius = 4f * density
-    private val fillRadius = 2f * density
-    private val inset = 1f * density
-    private val terminalWidth = 2.5f * density
-    private val terminalHeight = 4.5f * density
-    private val terminalRadius = 0.5f * density
+    private val strokeWidth = 1.25f * density
+    private val bodyRadius = 1.5f * density
+    private val fillRadius = 0.5f * density
+    private val inset = 0.5f * density
+    private val terminalWidth = 2.2f * density
+    private val terminalHeight = 4.0f * density
+    private val terminalRadius = 0.25f * density
 
     override fun draw(canvas: Canvas) {
         val bounds = copyBounds()
 
-        // Battery body dimensions (excluding terminal protrusion on right)
-        val bodyLeft = bounds.left.toFloat()
-        val bodyRight = bounds.right.toFloat() - terminalWidth
-        val bodyTop = bounds.top.toFloat()
-        val bodyBottom = bounds.bottom.toFloat()
+        // Battery body dimensions (excluding terminal protrusion on right),
+        // inset by half stroke width so the full centered stroke stays in bounds
+        val halfStroke = strokeWidth / 2f
+        val bodyLeft = bounds.left.toFloat() + halfStroke
+        val bodyRight = bounds.right.toFloat() - terminalWidth - halfStroke
+        val bodyTop = bounds.top.toFloat() + halfStroke
+        val bodyBottom = bounds.bottom.toFloat() - halfStroke
         val bodyRect = RectF(bodyLeft, bodyTop, bodyRight, bodyBottom)
 
         // 1. Battery body outline - thin stroke, slightly rounded corners
