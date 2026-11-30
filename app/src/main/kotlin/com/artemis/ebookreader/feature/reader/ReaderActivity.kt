@@ -240,7 +240,8 @@ internal class ReaderActivity : FragmentActivity() {
         batteryDrawable.setBackgroundColor(palette.background)
         batteryIndicator.setCompoundDrawablesRelativeWithIntrinsicBounds(batteryDrawable, null, null, null)
         batteryIndicator.setCompoundDrawablePadding((4f * resources.displayMetrics.density).toInt())
-        footerContainer.setPadding(0, 0, 0, 0)
+        val footerPadding = (16f * resources.displayMetrics.density).roundToInt()
+        footerContainer.setPadding(footerPadding, 0, footerPadding, 0)
         updateBatteryVisibility()
         val root = findViewById<ReaderSelectionLayout>(R.id.reader_root)
         readerRoot = root
@@ -1044,8 +1045,7 @@ internal class ReaderActivity : FragmentActivity() {
         footerMarginJob?.cancel()
         footerMarginResource = null
         if (presentation.scroll) showPageNumber(0, 0, section = true)
-        val fallback = (20 * resources.displayMetrics.density * presentation.horizontalMargins / 100).roundToInt()
-        pageFooter.setPadding(0, pageFooter.paddingTop, fallback, 0)
+        pageFooter.setPadding(0, pageFooter.paddingTop, 0, 0)
     }
 
     private fun updatePageFooterVisibility() {
@@ -1110,35 +1110,8 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     private fun alignPageFooter(locator: Locator) {
-        val resource = locator.href.removeFragment()
-        if (footerMarginResource == resource) return
-        footerMarginJob?.cancel()
-        footerMarginResource = resource
-        footerMarginJob = lifecycleScope.launch {
-            // Body fragments account for the reading column and Readium's computed page gutter.
-            // Use a fraction of innerWidth so CSS pixels and Android view pixels stay aligned.
-            val inset = withTimeoutOrNull(600) {
-                navigator?.evaluateJavascript(
-                    """
-                    (() => {
-                        if (!document.body || innerWidth <= 0) return null;
-                        const style = getComputedStyle(document.body);
-                        const right = Array.from(document.body.getClientRects())
-                            .filter(rect => rect.left < innerWidth - 1 && rect.right > 1)
-                            .reduce((edge, rect) => Math.max(edge, Math.min(innerWidth, rect.right)), 0);
-                        const margin = right > 0 ? innerWidth - right : (parseFloat(style.marginRight) || 0);
-                        return (margin + (parseFloat(style.paddingRight) || 0) +
-                            (parseFloat(style.borderRightWidth) || 0)) / innerWidth;
-                    })()
-                    """.trimIndent(),
-                )?.toDoubleOrNull()?.takeIf { it in 0.0..0.5 }
-            } ?: return@launch
-            val width = findViewById<View>(R.id.publication_container).width
-            if (footerMarginResource == resource && width > 0) {
-                val sidePadding = (inset * width).roundToInt()
-                footerContainer.setPadding(sidePadding, 0, sidePadding, 0)
-            }
-        }
+        val footerPadding = (16f * resources.displayMetrics.density).roundToInt()
+        footerContainer.setPadding(footerPadding, 0, footerPadding, 0)
     }
 
     private suspend fun applyPresentation(updated: ReaderLayout) {
