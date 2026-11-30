@@ -16,5 +16,4 @@ keystore.properties
 signing.properties
 /releases/
 
-# Internal AI development documentation. Local-only; do not commit.
 /docs/internal/
