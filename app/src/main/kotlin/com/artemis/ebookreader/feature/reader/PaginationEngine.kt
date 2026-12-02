@@ -84,7 +84,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
     private data class Measurement(val count: Int, val viewport: WebViewport? = null)
     private data class Observation(val page: Page, val viewport: WebViewport)
 
-    private class Run(val layout: Layout, val useCache: Boolean) {
+    private class Run(val layout: Layout, val workerPreferences: EpubPreferences, val useCache: Boolean) {
         val started = now()
         var elapsed: Long? = null
         var status = "Opening independent publication"
@@ -127,8 +127,9 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         cache: PaginationCacheDao,
         fullscreen: Boolean,
     ) {
-        binding = Binding(reader, viewport, preferences, configuration, canStart, openPublication,
+        val source = Binding(reader, viewport, preferences, configuration, canStart, openPublication,
             publication, assetDigest, cache, fullscreen)
+        binding = source
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val active = run
             if (active != null && active.layout.viewport != viewport.signature()) {
@@ -139,8 +140,8 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         layoutListener = listener
         viewport.addOnLayoutChangeListener(listener)
         settingsJob = activity.lifecycleScope.launch {
-            reader.settings.collect { settings ->
-                if (run?.layout?.settings?.let { it != settings } == true) {
+            reader.settings.collect {
+                if (run?.let { active -> !sameInputs(source, active) } == true) {
                     invalidate("Effective settings changed")
                     requestStart()
                 }
@@ -196,7 +197,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             if (active?.offsets != null && canMeasure(source) && sameInputs(source, active)) {
                 active.acceptingVisible = true
                 lastPage?.let { validateVisible(source, active, it) }
-            } else if (active?.acceptingVisible != true) {
+            } else if (active?.acceptingVisible != true || !sameInputs(source, active)) {
                 start()
             }
         }
@@ -212,7 +213,8 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         val source = binding ?: return false
         if (job?.isCompleted == false || !canMeasure(source)) return false
         visibleJob?.cancel()
-        val active = Run(Layout(source.viewport.signature(), source.preferences(), source.reader.settings.value), useCache)
+        val preferences = source.preferences()
+        val active = Run(source.layout(preferences), preferences, useCache)
         run = active
         job = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) { measure(source, active) }
         job?.start()
@@ -339,7 +341,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             var failed: Url? = null
             val factory = EpubNavigatorFactory(publication).createFragmentFactory(
                 initialLocator = publication.locatorFromLink(spine[active.measurements.size]),
-                initialPreferences = active.layout.preferences,
+                initialPreferences = active.workerPreferences,
                 configuration = source.configuration(),
                 listener = object : EpubNavigatorFragment.Listener {
                     override fun shouldFollowInternalLink(link: Link, context: HyperlinkNavigator.LinkContext?) = false
@@ -360,7 +362,9 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
                 val link = spine[index]
                 awaitReaderIdle(active)
                 coroutineContext.ensureActive()
-                check(matches(source, active) && navigator.settings.value == active.layout.settings) { "Effective layout changed or differs" }
+                check(matches(source, active, navigator)) {
+                    "Effective layout changed or differs"
+                }
                 active.status = "Measuring"
                 val href = active.resources[index]
                 val served = (publication.baseUrl ?: PackageBase).resolve(href)
@@ -389,7 +393,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
                     error("Unreachable")
                 } ?: error("Resource ${index + 1} timed out while $stage")
                 check(failed == null) { "Readium reported a resource load failure: $failed" }
-                check(matches(source, active)) { "Visible layout changed before accepting count" }
+                check(matches(source, active, navigator)) { "Layout changed before accepting count" }
                 active.measurements += result
                 if (active.measurements.size == 1) lastPage?.let { validateVisible(source, active, it) }
                 compare(source, active, index)
@@ -400,7 +404,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             check(failed == null) { "Readium reported a resource load failure: $failed" }
             check(matches(source, active)) { "Visible layout changed before completing map" }
             savePrefix(source, active, active.measurements.last().count)
-            check(matches(source, active)) { "Visible layout changed before publishing map" }
+            check(matches(source, active, navigator)) { "Layout changed before publishing map" }
             finishMap(active, "Worker complete")
         } catch (cancelled: CancellationException) {
             active.status = "Cancelled: ${cancelled.message}"
@@ -439,9 +443,9 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         val key = withContext(Dispatchers.Default) {
             val fingerprint = listOf(
                 // Bump the protocol when Readium, rendering CSS, fonts or layout probes change.
-                "pagination-v1", BuildConfig.VERSION_CODE, Build.FINGERPRINT, renderer.packageName,
+                "pagination-v2", BuildConfig.VERSION_CODE, Build.FINGERPRINT, renderer.packageName,
                 renderer.versionName, renderer.lastUpdateTime, configuration.locales.toLanguageTags(),
-                Locale.getDefault().toLanguageTag(), configuration.layoutDirection, configuration.uiMode,
+                Locale.getDefault().toLanguageTag(), configuration.layoutDirection, configuration.uiMode.paginationUiMode(),
                 source.fullscreen, active.layout,
             ).joinToString("\u0000") + "\u0000" +
                 active.resources.joinToString("\u0000") { it.normalize().toString() }
@@ -513,12 +517,14 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         }
     }
 
-    private fun matches(source: Binding, active: Run): Boolean =
-        run === active && active.acceptingVisible && sameInputs(source, active)
+    private fun matches(source: Binding, active: Run, worker: EpubNavigatorFragment? = null): Boolean =
+        run === active && active.acceptingVisible && sameInputs(source, active) &&
+            (worker == null || worker.settings.value.paginationInputs() == active.layout.settings)
 
-    private fun sameInputs(source: Binding, active: Run): Boolean =
-        source.viewport.signature() == active.layout.viewport &&
-            source.preferences() == active.layout.preferences && source.reader.settings.value == active.layout.settings
+    private fun Binding.layout(preferences: EpubPreferences = this.preferences()) =
+        Layout(viewport.signature(), preferences.paginationInputs(), reader.settings.value.paginationInputs())
+
+    private fun sameInputs(source: Binding, active: Run): Boolean = source.layout() == active.layout
 
     private fun compare(source: Binding, active: Run, index: Int) {
         val worker = active.measurements.getOrNull(index) ?: return

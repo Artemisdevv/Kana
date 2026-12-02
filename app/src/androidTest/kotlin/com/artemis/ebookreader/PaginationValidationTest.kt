@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.os.Debug
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.FrameMetrics
@@ -19,8 +20,9 @@ import com.artemis.ebookreader.data.library.Book
 import com.artemis.ebookreader.data.library.ImportResult
 import com.artemis.ebookreader.data.preferences.ReaderFont
 import com.artemis.ebookreader.data.preferences.ReaderLayout
-import com.artemis.ebookreader.feature.reader.ReaderActivity
+import com.artemis.ebookreader.data.preferences.ReaderTheme
 import com.artemis.ebookreader.feature.reader.PaginationEngine
+import com.artemis.ebookreader.feature.reader.ReaderActivity
 import java.io.File
 import java.util.UUID
 import kotlin.math.ceil
@@ -38,12 +40,15 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 
 @OptIn(ExperimentalReadiumApi::class)
 class PaginationValidationTest {
+    private val geometryScript = "JSON.stringify([innerWidth,innerHeight,document.documentElement.scrollWidth," +
+        "document.documentElement.scrollHeight,document.body.scrollWidth,document.body.scrollHeight])"
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as EBookReaderApplication
     private val defaults = ReaderLayout(publisherStyles = false)
@@ -250,6 +255,7 @@ class PaginationValidationTest {
                         assertEquals(bookmarksBefore, app.library.bookmarks(book).first())
                         startUncached(experiment)
                         waitFor { activity.supportFragmentManager.findFragmentByTag(WorkerTag) }
+                        app.readerAppearance.setTheme(ReaderTheme.SoftDark)
                         app.readerAppearance.updateLayout { it.copy(fontSize = 105) }
                         assertCancelled(activity, experiment)
                         for (size in listOf(115, 125, 100)) {
@@ -357,6 +363,105 @@ class PaginationValidationTest {
             assertEquals(null, app.paginationCache.read(digest, "test-cas"))
         }
     }
+
+    @Test
+    fun paletteChangesKeepRunAndReuseCache() = runBlocking {
+        preservingPreferences {
+            app.readerAppearance.updateLayout { defaults }
+            app.readerAppearance.setTheme(ReaderTheme.ClassicLight)
+            withBook("rtl") { book ->
+                var expected = emptyList<Int>()
+                withReader(book, automatic = true) { activity, navigator ->
+                    val engine = activity.paginationEngine
+                    val worker = waitFor { activity.supportFragmentManager.findFragmentByTag(WorkerTag) }
+                    app.readerAppearance.setTheme(ReaderTheme.SoftDark)
+                    waitFor {
+                        Unit.takeIf {
+                            navigator.settings.value.theme == Theme.DARK &&
+                                activity.supportFragmentManager.findFragmentByTag(WorkerTag) === worker
+                        }
+                    }
+                    val completed = awaitFinished(engine)
+                    assertEquals("Worker complete", completed.status)
+                    expected = completed.counts
+                    val page = waitFor { engine.bookPage() }
+                    val locator = main { navigator.currentLocator.value }
+                    val geometry = withContext(Dispatchers.Main.immediate) {
+                        navigator.evaluateJavascript(geometryScript)
+                    }
+                    assertEquals("\"rgb(48, 50, 56)\"", withContext(Dispatchers.Main.immediate) {
+                        navigator.evaluateJavascript("getComputedStyle(document.documentElement).backgroundColor")
+                    })
+                    app.readerAppearance.setTheme(ReaderTheme.ClassicLight)
+                    waitFor { Unit.takeIf { navigator.settings.value.theme == Theme.LIGHT } }
+                    app.readerAppearance.setTheme(ReaderTheme.SoftDark)
+                    app.readerAppearance.setTheme(ReaderTheme.ClassicLight)
+                    waitFor {
+                        Unit.takeIf { navigator.settings.value.theme == Theme.LIGHT }
+                    }
+                    delay(500)
+                    assertEquals(completed.elapsedMs, main { engine.snapshot()?.elapsedMs })
+                    assertEquals(page, main { engine.bookPage() })
+                    assertEquals(locator, main { navigator.currentLocator.value })
+                    assertEquals(geometry, withContext(Dispatchers.Main.immediate) {
+                        navigator.evaluateJavascript(geometryScript)
+                    })
+                    assertEquals("\"rgb(255, 255, 255)\"", withContext(Dispatchers.Main.immediate) {
+                        navigator.evaluateJavascript("getComputedStyle(document.documentElement).backgroundColor")
+                    })
+                }
+                app.readerAppearance.setTheme(ReaderTheme.SoftDark)
+                withReader(book, automatic = true) { activity, navigator ->
+                    val engine = activity.paginationEngine
+                    val hit = awaitFinished(engine)
+                    assertEquals("Cache hit", hit.status)
+                    assertEquals(expected, hit.counts)
+                    app.readerAppearance.updateLayout { it.copy(horizontalMargins = 140) }
+                    waitFor { Unit.takeIf { navigator.settings.value.pageMargins == 1.4 } }
+                    val changed = waitFor {
+                        engine.snapshot()?.takeIf { !it.running && it.total != null }
+                    }
+                    assertEquals("Worker complete", changed.status)
+                    assertEquals(0, changed.resumedResources)
+                    app.readerAppearance.updateLayout { it.copy(scroll = true) }
+                    waitFor { Unit.takeIf { navigator.settings.value.scroll && engine.snapshot()?.total == null } }
+                    assertEquals(null, main { engine.bookPage() })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun followSystemKeepsCompletedPagination() = runBlocking {
+        preservingPreferences {
+            val previous = nightMode("").substringAfter("Night mode: ").trim()
+            assumeTrue(previous in setOf("yes", "no", "auto", "custom"))
+            try {
+                nightMode("no")
+                app.readerAppearance.updateLayout { defaults }
+                app.readerAppearance.setTheme(ReaderTheme.FollowSystem)
+                withBook("rtl") { book ->
+                    withReader(book, automatic = true) { activity, navigator ->
+                        val engine = activity.paginationEngine
+                        waitFor { Unit.takeIf { navigator.settings.value.theme == Theme.LIGHT } }
+                        val completed = awaitFinished(engine)
+                        val page = waitFor { engine.bookPage() }
+                        nightMode("yes")
+                        waitFor { Unit.takeIf { navigator.settings.value.theme == Theme.DARK } }
+                        assertEquals(completed, main { engine.snapshot() })
+                        assertEquals(page, main { engine.bookPage() })
+                    }
+                }
+            } finally {
+                nightMode(previous)
+            }
+        }
+    }
+
+    private fun nightMode(mode: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand("cmd uimode night $mode"),
+        ).bufferedReader().use { it.readText() }
 
     @Test
     fun memoryRecovery() = runBlocking {
@@ -495,6 +600,7 @@ class PaginationValidationTest {
             block()
         } finally {
             app.readerAppearance.updateLayout { before.layout }
+            app.readerAppearance.setTheme(before.theme)
             app.readerAppearance.setFullscreen(before.fullscreen)
         }
     }

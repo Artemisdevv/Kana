@@ -217,9 +217,12 @@ internal class ReaderActivity : FragmentActivity() {
             "${screenWidthDp}x${screenHeightDp}:$densityDpi:$fontScale$mode:overlay:padded-footer:$presentation"
         }
 
+    private var paginationConfiguration: Configuration? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         supportFragmentManager.fragmentFactory = EpubNavigatorFragment.createDummyFactory()
         super.onCreate(savedInstanceState)
+        paginationConfiguration = capturePaginationConfiguration(resources.configuration)
         restoringReader = savedInstanceState != null
         if (Build.VERSION.SDK_INT >= 34) {
             overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.reader_fade_in, R.anim.reader_hold)
@@ -592,11 +595,7 @@ internal class ReaderActivity : FragmentActivity() {
             isAppearanceLightStatusBars = !palette.dark
             isAppearanceLightNavigationBars = !palette.dark
         }
-        if (changed) {
-            paginationEngine.invalidate("Palette changed")
-            navigator?.submitPreferences(navigatorPreferences())
-            paginationEngine.requestStart()
-        }
+        if (changed) navigator?.submitPreferences(navigatorPreferences())
     }
 
     private fun applyBarVisibility() {
@@ -613,11 +612,17 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        paginationEngine.invalidate("Configuration changed")
+        val next = capturePaginationConfiguration(newConfig)
+        val layoutChanged = paginationConfiguration?.diff(next) != 0
+        paginationConfiguration = next
+        if (layoutChanged) paginationEngine.invalidate("Configuration changed")
         super.onConfigurationChanged(newConfig)
         applyPalette()
-        paginationEngine.requestStart()
+        if (layoutChanged) paginationEngine.requestStart()
     }
+
+    private fun capturePaginationConfiguration(configuration: Configuration) =
+        Configuration(configuration).apply { uiMode = uiMode.paginationUiMode() }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         // Observe only for checkpointing. Readium remains the sole gesture handler.
