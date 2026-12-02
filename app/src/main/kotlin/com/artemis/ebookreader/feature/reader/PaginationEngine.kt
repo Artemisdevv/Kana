@@ -185,6 +185,14 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         return page to checkNotNull(active.offsets).last()
     }
 
+    // A page callback can precede validation of the newly visible resource. Keep the
+    // old footer only while the same completed pagination map is still usable.
+    fun canRetainBookPage(): Boolean {
+        val source = binding ?: return false
+        val active = run ?: return false
+        return active.offsets != null && !active.failed && matches(source, active)
+    }
+
     fun requestStart() {
         if (BuildConfig.DEBUG && !automaticStartEnabled) return
         if (binding == null || startJob?.isActive == true) return
@@ -561,7 +569,11 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
 
     private fun currentPage(active: Run): Long? {
         val offsets = active.offsets ?: return null
-        val page = active.latest?.page ?: return null
+        val source = binding ?: return null
+        if (!matches(source, active)) return null
+        // The native callback provides the actual page, and the completed map supplies
+        // its offset. Visible geometry is still checked asynchronously by validateVisible.
+        val page = lastPage ?: return null
         val pageIndex = page.index
         if (pageIndex < 0 || pageIndex >= page.count) return null
         val index = active.indexOf(page.locator.href)

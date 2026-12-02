@@ -7,6 +7,9 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.TextView
 import android.util.Log
 import android.view.FrameMetrics
 import android.view.InputDevice
@@ -59,6 +62,86 @@ class PaginationValidationTest {
     fun requireExplicitOptIn() {
         assumeTrue("Stage the validation EPUBs and pass paginationValidation=true",
             InstrumentationRegistry.getArguments().getString("paginationValidation") == "true")
+    }
+
+    @Test
+    fun footerRetainsValidPageDuringTransitionsAndClearsOnInvalidation() = runBlocking {
+        preservingPreferences {
+            app.readerAppearance.updateLayout { defaults }
+            withBook("rtl") { book ->
+                app.library.openBook(book.bookId).use { opened ->
+                    val links = opened.publication.readingOrder
+                    check(links.size > 1)
+                    withReader(book, automatic = true) { activity, navigator ->
+                        val engine = activity.paginationEngine
+                        val completed = awaitFinished(engine)
+                        assertTrue(completed.total != null)
+                        waitFor { engine.bookPage() }
+                        val footer = main { activity.findViewById<TextView>(R.id.reader_page_number) }
+                        val unavailable = activity.getString(R.string.reader_page_number_unavailable)
+                        val changes = mutableListOf<String>()
+                        val watcher = object : TextWatcher {
+                            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                                changes.add(s.toString())
+                            }
+                            override fun afterTextChanged(s: Editable?) = Unit
+                        }
+                        main {
+                            footer.addTextChangedListener(watcher)
+                            val original = footer.text.toString()
+                            engine.onPage(-1, 0, navigator.currentLocator.value)
+                            val update = ReaderActivity::class.java.getDeclaredMethod("updateFullBookFooter")
+                            update.isAccessible = true
+                            update.invoke(activity)
+                            assertEquals(original, footer.text.toString())
+
+                            val locator = navigator.currentLocator.value
+                            val resource = links.indexOfFirst {
+                                locator.href.removeFragment().isEquivalent(it.url().removeFragment())
+                            }
+                            check(resource >= 0)
+                            val count = completed.counts[resource]
+                            val expected = completed.counts.take(resource).sumOf { it.toLong() } + count
+                            engine.onPage(0, count, locator)
+                            assertEquals(expected to completed.total, engine.bookPage())
+                            update.invoke(activity)
+                            assertEquals(activity.getString(R.string.reader_page_number, expected, completed.total),
+                                footer.text.toString())
+
+                            engine.onPage(0, count + 1, locator)
+                            assertEquals(null, engine.bookPage())
+                            update.invoke(activity)
+                            assertEquals(activity.getString(R.string.reader_page_number, expected, completed.total),
+                                footer.text.toString())
+                        }
+                        for (link in listOf(links.last(), links.first(), links.last())) {
+                            main { check(navigator.go(link, false)) }
+                            waitFor {
+                                engine.bookPage()?.takeIf {
+                                    navigator.currentLocator.value.href.removeFragment().isEquivalent(link.url().removeFragment())
+                                }
+                            }
+                        }
+                        main {
+                            check(navigator.go(links.first(), false))
+                            check(navigator.go(links.last(), false))
+                        }
+                        waitFor {
+                            engine.bookPage()?.takeIf {
+                                navigator.currentLocator.value.href.removeFragment().isEquivalent(links.last().url().removeFragment())
+                            }
+                        }
+                        main {
+                            assertTrue("Unavailable footer during page transitions: $changes", unavailable !in changes)
+                            engine.invalidate("Regression test")
+                            assertEquals(unavailable, footer.text.toString())
+                            footer.removeTextChangedListener(watcher)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test

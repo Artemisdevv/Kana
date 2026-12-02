@@ -1111,6 +1111,7 @@ internal class ReaderActivity : FragmentActivity() {
     private fun updateFullBookFooter() {
         if (presentation.scroll || navigator?.settings?.value?.scroll == true || !reflowable) return
         val pages = paginationEngine.bookPage()
+        if (pages == null && paginationEngine.canRetainBookPage()) return
         showPageNumber(pages?.first ?: 0, pages?.second ?: 0, section = false)
     }
 
