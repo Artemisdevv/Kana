@@ -4,6 +4,7 @@ import com.artemis.ebookreader.data.preferences.ReaderAlignment
 import com.artemis.ebookreader.data.preferences.ReaderFont
 import com.artemis.ebookreader.data.preferences.ReaderLayout
 import com.artemis.ebookreader.data.preferences.ReaderPalette
+import com.artemis.ebookreader.data.preferences.ReaderScale
 import com.artemis.ebookreader.data.preferences.ReaderWeight
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
@@ -18,9 +19,14 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.html.DomRange
 
-internal fun ReaderLayout.effectivePresentation(): ReaderLayout = if (publisherStyles) {
-    copy(lineHeight = null, paragraphSpacing = null, alignment = ReaderAlignment.Publisher)
-} else this
+internal fun ReaderLayout.effectivePresentation(): ReaderLayout = copy(
+    // Retained spacing is for restoring the Custom slider value. It has no effect until selected.
+    customLineHeight = if (publisherStyles) ReaderScale.LineHeight.default else lineHeight ?: ReaderScale.LineHeight.default,
+    customParagraphSpacing = if (publisherStyles) ReaderScale.ParagraphSpacing.default else paragraphSpacing ?: ReaderScale.ParagraphSpacing.default,
+    lineHeight = lineHeight.takeUnless { publisherStyles },
+    paragraphSpacing = paragraphSpacing.takeUnless { publisherStyles },
+    alignment = if (publisherStyles) ReaderAlignment.Publisher else alignment,
+)
 
 @OptIn(ExperimentalReadiumApi::class)
 internal fun ReaderLayout.toNavigatorPreferences(palette: ReaderPalette, fontScale: Double): EpubPreferences {
@@ -31,9 +37,6 @@ internal fun ReaderLayout.toNavigatorPreferences(palette: ReaderPalette, fontSca
         textColor = Color(palette.text),
         fontFamily = when (layout.font) {
             ReaderFont.Publisher -> null
-            ReaderFont.Serif -> FontFamily.SERIF
-            ReaderFont.SansSerif -> FontFamily.SANS_SERIF
-            ReaderFont.Monospace -> FontFamily.MONOSPACE
             ReaderFont.AccessibleDfA -> FontFamily.ACCESSIBLE_DFA
             ReaderFont.Duospace -> FontFamily.IA_WRITER_DUOSPACE
             ReaderFont.OpenDyslexic -> FontFamily.OPEN_DYSLEXIC

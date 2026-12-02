@@ -69,6 +69,8 @@ import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.ReaderAppearanceSettings
 import com.artemis.ebookreader.data.preferences.ReaderFont
 import com.artemis.ebookreader.feature.library.LibraryLayoutOptions
+import com.artemis.ebookreader.feature.library.LibraryDisplayNameOptions
+import com.artemis.ebookreader.feature.library.LibrarySortingOptions
 import com.artemis.ebookreader.feature.library.LibrarySortOptions
 import com.artemis.ebookreader.feature.library.LibraryViewModel
 import com.artemis.ebookreader.ui.Motion
@@ -87,9 +89,14 @@ internal enum class SettingsPage(
     Storage(R.string.settings_storage, R.string.settings_storage_summary, R.drawable.ic_settings_storage),
     Updates(R.string.settings_updates_page, R.string.settings_updates_page_summary, R.drawable.ic_settings_updates),
     About(R.string.settings_about, R.string.settings_about_summary, R.drawable.ic_settings_info),
-    Licenses(R.string.settings_licenses, R.string.settings_licenses_summary, R.drawable.ic_settings_license);
+    Licenses(R.string.settings_licenses, R.string.settings_licenses_summary, R.drawable.ic_settings_license),
+    FontFamily(R.string.reader_font_family, R.string.reader_font_family_summary, R.drawable.ic_book);
 
-    val parent: SettingsPage? get() = if (this == Licenses) About else null
+    val parent: SettingsPage? get() = when (this) {
+        Licenses -> About
+        FontFamily -> Reading
+        else -> null
+    }
 }
 
 @Composable
@@ -109,19 +116,24 @@ internal fun SettingsScreen(
     wide: Boolean = false,
 ) {
     if (page == SettingsPage.Reading) {
-        ReadingPreferences(readerAppearance, scope, Modifier.fillMaxSize(), bottomPadding = bottomPadding)
+        ReadingPreferences(readerAppearance, scope, Modifier.fillMaxSize(), bottomPadding = bottomPadding,
+            onOpenFontFamily = { onOpenPage(SettingsPage.FontFamily) })
+        return
+    }
+    if (page == SettingsPage.FontFamily) {
+        FontFamilySettingsPage(readerAppearance, scope, bottomPadding)
         return
     }
     SettingsColumn(bottomPadding) {
         when (page) {
             null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion)
             SettingsPage.Appearance -> ApplicationAppearance(appAppearance, scope)
-            SettingsPage.Library -> SettingsGroup(R.string.settings_library_display) {
-                LibraryLayoutOptions(
-                    libraryLayout, library::setViewMode, library::setGridColumns, showDividers = true, wide = wide,
-                )
-                SettingsDivider()
-                LibrarySortOptions(library)
+            SettingsPage.Library -> {
+                SettingsGroup(R.string.library_layout) {
+                    LibraryLayoutOptions(libraryLayout, library::setViewMode, library::setGridColumns, showDividers = true, wide = wide)
+                }
+                SettingsGroup(R.string.library_display_name) { LibraryDisplayNameOptions(library) }
+                SettingsGroup(R.string.library_sorting) { LibrarySortingOptions(library) }
             }
             SettingsPage.Backup -> SettingsLanding(null, onOpenPage, updates.installedVersion)
             SettingsPage.Storage -> StorageSettings(importing, onImportBook)
@@ -342,10 +354,8 @@ private fun ApplicationInfo(version: String, onOpenPage: (SettingsPage) -> Unit)
     SettingsPageGroup(R.string.settings_links_group, listOf(
         externalEntry(R.string.settings_github, R.string.settings_github_summary, R.drawable.ic_settings_code, SettingsLinks.repository),
         externalEntry(R.string.settings_issue, R.string.settings_issue_summary, R.drawable.ic_settings_issue, SettingsLinks.issues),
-        SettingsPage.Licenses.entry(onOpenPage),
-    ))
-    SettingsPageGroup(R.string.settings_license_group, listOf(
         externalEntry(R.string.settings_gpl, R.string.settings_copyright, R.drawable.ic_settings_license, SettingsLinks.license),
+        SettingsPage.Licenses.entry(onOpenPage),
     ))
 }
 

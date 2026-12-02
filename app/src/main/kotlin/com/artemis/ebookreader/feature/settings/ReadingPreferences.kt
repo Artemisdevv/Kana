@@ -1,26 +1,36 @@
 package com.artemis.ebookreader.feature.settings
 
 import android.graphics.Typeface
+import android.content.res.AssetManager
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,6 +49,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,8 +67,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -87,6 +100,29 @@ import kotlin.math.roundToInt
 
 internal enum class ReadingPreferenceTab(@param:StringRes @get:StringRes val label: Int) {
     Appearance(R.string.appearance), Text(R.string.reader_text), Layout(R.string.reader_layout),
+}
+
+@Composable
+internal fun FontFamilySettingsPage(settings: ReaderAppearanceSettings, scope: CoroutineScope, bottomPadding: Dp) {
+    val preferences by settings.appearance.collectAsStateWithLifecycle()
+    val current = preferences ?: return
+    var saveFailed by remember { mutableStateOf(false) }
+    SettingsColumn(bottomPadding) {
+        Text(stringResource(R.string.reader_font_family_summary),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp))
+        FontFamilyOptions(current.layout.font) { font ->
+            scope.launch {
+                try {
+                    settings.updateLayout { it.copy(font = font) }
+                    saveFailed = false
+                } catch (_: IOException) {
+                    saveFailed = true
+                }
+            }
+        }
+        if (saveFailed) Text(stringResource(R.string.reader_preference_save_error), color = MaterialTheme.colorScheme.error)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -139,11 +175,14 @@ internal fun ReadingPreferences(
     reflowable: Boolean = true,
     verticalText: Boolean = false,
     inReader: Boolean = false,
+    onOpenFontFamily: () -> Unit = {},
 ) {
     val preferences by settings.appearance.collectAsStateWithLifecycle()
     var tab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
     var saveFailed by remember { mutableStateOf(false) }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
+    var fontSubpage by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = inReader && fontSubpage) { fontSubpage = false }
     fun save(change: suspend () -> Unit) {
         scope.launch {
             try {
@@ -166,8 +205,15 @@ internal fun ReadingPreferences(
     fun setKeepScreenAwake(enabled: Boolean) = save { settings.setKeepScreenAwake(enabled) }
 
     if (inReader) Column(modifier.fillMaxWidth()) {
-        PublisherStylesCard(current.layout.publisherStyles) { value ->
-            edit { it.copy(publisherStyles = value) }
+        if (fontSubpage) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { fontSubpage = false }) { Text("‹  ${stringResource(R.string.reader_text)}") }
+                Text(stringResource(R.string.reader_font_family), style = MaterialTheme.typography.titleMedium)
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                FontFamilyOptions(current.layout.font) { font -> edit { it.copy(font = font) } }
+            }
+            return@Column
         }
         PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = Color.Transparent) {
             for (choice in ReadingPreferenceTab.entries) {
@@ -195,7 +241,8 @@ internal fun ReadingPreferences(
                             onPageNumbers = ::setPageNumbers,
                             onBatteryIndicator = ::setBatteryIndicator,
                         )
-                        ReadingPreferenceTab.Text -> if (reflowable) TextOptions(current.layout, ::edit, palette = palette) else FixedLayoutNote()
+                        ReadingPreferenceTab.Text -> if (reflowable) TextOptions(current.layout, ::edit, palette = palette,
+                            onOpenFontFamily = { fontSubpage = true }) else FixedLayoutNote()
                         ReadingPreferenceTab.Layout -> {
                             if (reflowable) LayoutOptions(current.layout, verticalText, ::edit, palette = palette) else FixedLayoutNote()
                             ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake, inReader = true)
@@ -217,23 +264,31 @@ internal fun ReadingPreferences(
                 )
             }
         }
-        PublisherStylesCard(current.layout.publisherStyles) { value ->
-            edit { it.copy(publisherStyles = value) }
-        }
         SettingsGroup(R.string.reader_text) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextOptions(current.layout, ::edit, grouped = true)
+                TextOptions(current.layout, ::edit, grouped = true, onOpenFontFamily = onOpenFontFamily)
             }
         }
         SettingsGroup(R.string.reader_layout) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LayoutOptions(current.layout, verticalText = false, edit = ::edit, grouped = true)
-                SettingsDivider()
-                PageNumbersOption(current.showPageNumbers, ::setPageNumbers, grouped = true)
             }
         }
-        ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake)
+        SettingsGroup(R.string.reader_behavior) {
+            ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake, grouped = true)
+            SettingsDivider()
+            PageNumbersOption(current.showPageNumbers, ::setPageNumbers, grouped = true)
+            SettingsDivider()
+            BatteryIndicatorOption(current.showBattery, ::setBatteryIndicator, grouped = true)
+        }
         SettingsGroup(R.string.settings_reset_group) {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.reader_restore_publisher_formatting)) },
+                supportingContent = { Text(stringResource(R.string.reader_restore_publisher_formatting_hint)) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(role = Role.Button) { save { settings.restorePublisherFormatting() } },
+            )
+            SettingsDivider()
             ListItem(
                 headlineContent = { Text(stringResource(R.string.reader_reset)) },
                 supportingContent = { Text(stringResource(R.string.settings_reset_summary)) },
@@ -406,7 +461,7 @@ private fun ReadingBehaviorOptions(
     grouped: Boolean = false,
     inReader: Boolean = false,
 ) {
-    Text(stringResource(R.string.reader_behavior), style = MaterialTheme.typography.titleSmall)
+    if (!grouped) Text(stringResource(R.string.reader_behavior), style = MaterialTheme.typography.titleSmall)
     if (inReader) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -439,10 +494,15 @@ private fun ReadingBehaviorOptions(
 }
 
 @Composable
-private fun TextOptions(layout: ReaderLayout, edit: ((ReaderLayout) -> ReaderLayout) -> Unit, grouped: Boolean = false, palette: ReaderPalette? = null) {
-    ChoiceMenu(R.string.reader_font_family, layout.font, ReaderFont.entries,
-        label = { stringResource(it.label) }, preview = { it.preview() }, markSelection = true,
-    ) { value -> edit { it.copy(font = value) } }
+private fun TextOptions(layout: ReaderLayout, edit: ((ReaderLayout) -> ReaderLayout) -> Unit, grouped: Boolean = false, palette: ReaderPalette? = null,
+    onOpenFontFamily: () -> Unit = {}) {
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.reader_font_family)) },
+        supportingContent = { Text(stringResource(layout.font.label), fontFamily = layout.font.preview()) },
+        trailingContent = { Icon(painterResource(R.drawable.ic_settings_chevron), contentDescription = null) },
+        modifier = Modifier.clickable(role = Role.Button, onClick = onOpenFontFamily),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
     if (grouped) SettingsDivider()
     ScaleControl(R.string.reader_font_size, ReaderScale.FontSize, layout.fontSize, R.string.reader_percent,
         incrementButtons = true, palette = palette) { value -> edit { it.copy(fontSize = requireNotNull(value)) } }
@@ -451,31 +511,13 @@ private fun TextOptions(layout: ReaderLayout, edit: ((ReaderLayout) -> ReaderLay
         label = { stringResource(it.label()) }) { value -> edit { it.copy(fontWeight = value) } }
     if (grouped) SettingsDivider()
     ScaleControl(R.string.reader_line_spacing, ReaderScale.LineHeight, layout.lineHeight, R.string.reader_multiplier,
-        enabled = !layout.publisherStyles, canUseDefault = true, palette = palette) { value -> edit { it.copy(lineHeight = value) } }
+        retainedValue = layout.customLineHeight, spacingMode = true, palette = palette) { value ->
+        edit { it.copy(lineHeight = value, customLineHeight = value ?: it.customLineHeight) }
+    }
     if (grouped) SettingsDivider()
     ScaleControl(R.string.reader_paragraph_spacing, ReaderScale.ParagraphSpacing, layout.paragraphSpacing, R.string.reader_em,
-        enabled = !layout.publisherStyles, canUseDefault = true, palette = palette) { value -> edit { it.copy(paragraphSpacing = value) } }
-}
-
-@Composable
-private fun PublisherStylesCard(
-    publisherStyles: Boolean,
-    onPublisherStyles: (Boolean) -> Unit,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.reader_publisher_styles)) },
-                supportingContent = { Text(stringResource(R.string.reader_publisher_styles_hint)) },
-                trailingContent = { Switch(checked = publisherStyles, onCheckedChange = null) },
-                modifier = Modifier.toggleable(publisherStyles, role = Role.Switch, onValueChange = onPublisherStyles),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            )
-        }
+        retainedValue = layout.customParagraphSpacing, spacingMode = true, palette = palette) { value ->
+        edit { it.copy(paragraphSpacing = value, customParagraphSpacing = value ?: it.customParagraphSpacing) }
     }
 }
 
@@ -542,6 +584,8 @@ private fun ScaleControl(
     @StringRes format: Int,
     enabled: Boolean = true,
     canUseDefault: Boolean = false,
+    retainedValue: Int? = null,
+    spacingMode: Boolean = false,
     incrementButtons: Boolean = false,
     palette: ReaderPalette? = null,
     onChange: (Int?) -> Unit,
@@ -554,9 +598,10 @@ private fun ScaleControl(
         change(next)
     }
     val shown = preview ?: value
-    val position = shown ?: scale.default
+    val position = shown ?: retainedValue ?: scale.default
     val label = stringResource(title)
     val formatted = when {
+        shown == null && spacingMode -> stringResource(R.string.reader_default_mode)
         shown == null -> stringResource(R.string.reader_publisher_default)
         format == R.string.reader_multiplier || format == R.string.reader_em -> stringResource(format, shown / 100.0)
         else -> stringResource(format, shown)
@@ -564,9 +609,13 @@ private fun ScaleControl(
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            Text(formatted, style = MaterialTheme.typography.bodySmall)
+            if (spacingMode) DefaultCustomControl(isCustom = value != null) { custom ->
+                onChange(if (custom) (retainedValue ?: scale.default) else null)
+            }
+            if (!spacingMode) Text(formatted, style = MaterialTheme.typography.bodySmall)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (spacingMode) Text(formatted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
             if (incrementButtons) {
                 TextButton(onClick = { onChange((position - scale.step).coerceAtLeast(scale.min)) },
                     modifier = Modifier.heightIn(min = 48.dp), enabled = position > scale.min) { Text("A−") }
@@ -575,7 +624,7 @@ private fun ScaleControl(
                 value = position.toFloat(),
                 onValueChange = { preview = it.roundToInt() },
                 onValueChangeFinished = { preview?.let(onChange); preview = null },
-                enabled = enabled,
+                enabled = enabled && (if (spacingMode) value != null else true),
                 colors = readerSliderColors(palette),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label },
                 valueRange = scale.min.toFloat()..scale.max.toFloat(),
@@ -589,6 +638,63 @@ private fun ScaleControl(
         if (canUseDefault && enabled && shown != null) {
             TextButton(onClick = { preview = null; onChange(null) }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.reader_use_publisher_default))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultCustomControl(isCustom: Boolean, onSelect: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(
+        Modifier.padding(horizontal = 6.dp).width(132.dp).heightIn(min = 34.dp)
+            .background(colors.surfaceContainerHighest, androidx.compose.foundation.shape.RoundedCornerShape(50)),
+    ) {
+        val width = maxWidth / 2
+        val x by animateDpAsState(if (isCustom) width else 0.dp, Motion.standard(Motion.Feedback), label = "Spacing mode")
+        Box(
+            Modifier.offset(x = x).padding(3.dp).size(width = width - 6.dp, height = 28.dp)
+                .background(colors.secondaryContainer, androidx.compose.foundation.shape.RoundedCornerShape(50)),
+        )
+        Row(Modifier.fillMaxSize().selectableGroup()) {
+            listOf(false to R.string.reader_default_mode, true to R.string.reader_custom_mode).forEach { (custom, label) ->
+                Box(Modifier.weight(1f).heightIn(min = 34.dp).selectable(isCustom == custom, role = Role.RadioButton) { onSelect(custom) }, contentAlignment = Alignment.Center) {
+                    Text(stringResource(label), style = MaterialTheme.typography.labelSmall,
+                        color = if (isCustom == custom) colors.onSecondaryContainer else colors.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FontFamilyOptions(current: ReaderFont, onSelect: (ReaderFont) -> Unit) {
+    val groups = listOf(
+        R.string.reader_font_publisher_group to listOf(ReaderFont.Publisher),
+        R.string.reader_font_serif_group to listOf(ReaderFont.Literata, ReaderFont.Lora, ReaderFont.EBGaramond, ReaderFont.SourceSerif4, ReaderFont.Bitter),
+        R.string.reader_font_sans_group to listOf(ReaderFont.Inter, ReaderFont.SourceSans3, ReaderFont.IBMPlexSans),
+        R.string.reader_font_monospace_group to listOf(ReaderFont.JetBrainsMono, ReaderFont.Duospace),
+        R.string.reader_font_accessibility_group to listOf(ReaderFont.AtkinsonHyperlegible, ReaderFont.AccessibleDfA, ReaderFont.OpenDyslexic),
+    )
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val previewText = stringResource(R.string.reader_font_preview_sentence)
+        groups.forEach { (heading, fonts) ->
+            Text(stringResource(heading), style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(start = 12.dp, top = 8.dp).semantics { heading() },
+                color = MaterialTheme.colorScheme.primary)
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column {
+                    fonts.forEachIndexed { index, font ->
+                        if (index > 0) SettingsDivider()
+                        ListItem(
+                            headlineContent = { Text(stringResource(font.label)) },
+                            supportingContent = { if (font != ReaderFont.Publisher) Text(previewText, fontFamily = font.preview()) },
+                            trailingContent = { if (font == current) RadioButton(selected = true, onClick = null) },
+                            modifier = Modifier.selectable(font == current, role = Role.RadioButton) { onSelect(font) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        )
+                    }
+                }
             }
         }
     }
@@ -610,13 +716,25 @@ private fun readerSliderColors(palette: ReaderPalette? = null) = SliderDefaults.
 )
 
 @Composable
-private fun ReaderFont.preview(): FontFamily? = when (this) {
-    ReaderFont.Serif -> FontFamily.Serif
-    ReaderFont.SansSerif -> FontFamily.SansSerif
-    ReaderFont.Monospace, ReaderFont.Duospace -> FontFamily.Monospace
-    else -> bundled?.let { font ->
-        val assets = LocalContext.current.assets
-        remember(assets, font) { FontFamily(Typeface.createFromAsset(assets, "${font.assetPath}/regular.ttf")) }
+private fun ReaderFont.preview(): FontFamily? {
+    val assets = LocalContext.current.assets
+    return remember(assets, this) { previewTypeface(assets)?.let { FontFamily(it) } }
+}
+
+internal fun ReaderFont.previewTypeface(assets: AssetManager): Typeface? {
+    val path = when (this) {
+        ReaderFont.Publisher -> return null
+        ReaderFont.AccessibleDfA -> "readium/readium-css/fonts/AccessibleDfA.otf"
+        ReaderFont.Duospace -> "readium/readium-css/fonts/iAWriterDuospace-Regular.ttf"
+        ReaderFont.OpenDyslexic -> "readium/fonts/OpenDyslexic-Regular.otf"
+        else -> "${checkNotNull(bundled).assetPath}/regular.ttf"
+    }
+    return if (Build.VERSION.SDK_INT >= 26 && bundled?.weightRange != null) {
+        Typeface.Builder(assets, path)
+            .setFontVariationSettings("'wght' 400")
+            .build() ?: Typeface.createFromAsset(assets, path)
+    } else {
+        Typeface.createFromAsset(assets, path)
     }
 }
 

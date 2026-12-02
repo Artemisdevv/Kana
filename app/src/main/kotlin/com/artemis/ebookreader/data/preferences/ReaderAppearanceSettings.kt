@@ -2,6 +2,7 @@ package com.artemis.ebookreader.data.preferences
 
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -58,20 +59,22 @@ internal enum class ReaderFont(
     val bundled: BundledReaderFont? = null,
 ) {
     Publisher(R.string.reader_publisher_default),
-    Serif(R.string.reader_serif),
-    SansSerif(R.string.reader_sans_serif),
-    Monospace(R.string.reader_monospace),
-    AccessibleDfA(R.string.reader_accessible_dfa),
-    Duospace(R.string.reader_duospace),
-    OpenDyslexic(R.string.reader_open_dyslexic),
     Literata(R.string.reader_literata, BundledReaderFont("Literata", "literata", 200..900)),
     Lora(R.string.reader_lora, BundledReaderFont("Lora", "lora", 400..700)),
+    EBGaramond(R.string.reader_eb_garamond, BundledReaderFont("EB Garamond", "ebgaramond", 400..800)),
+    SourceSerif4(R.string.reader_source_serif_4, BundledReaderFont("Source Serif 4", "sourceserif4", 200..900)),
+    Bitter(R.string.reader_bitter, BundledReaderFont("Bitter", "bitter", 100..900)),
     Inter(R.string.reader_inter, BundledReaderFont("Inter", "inter", 100..900)),
+    SourceSans3(R.string.reader_source_sans_3, BundledReaderFont("Source Sans 3", "sourcesans3", 200..900)),
+    IBMPlexSans(R.string.reader_ibm_plex_sans, BundledReaderFont("IBM Plex Sans", "ibmplexsans", 100..700)),
+    JetBrainsMono(R.string.reader_jetbrains_mono, BundledReaderFont("JetBrains Mono", "jetbrainsmono", 100..800)),
+    Duospace(R.string.reader_duospace),
     AtkinsonHyperlegible(
         R.string.reader_atkinson_hyperlegible,
         BundledReaderFont("Atkinson Hyperlegible", "atkinsonhyperlegible"),
     ),
-    JetBrainsMono(R.string.reader_jetbrains_mono, BundledReaderFont("JetBrains Mono", "jetbrainsmono", 100..800)),
+    AccessibleDfA(R.string.reader_accessible_dfa),
+    OpenDyslexic(R.string.reader_open_dyslexic),
 }
 internal enum class ReaderWeight { Publisher, Regular, Medium, Semibold }
 internal enum class ReaderAlignment { Publisher, Left, Justified }
@@ -91,7 +94,9 @@ internal data class ReaderLayout(
     val fontSize: Int = ReaderScale.FontSize.default,
     val fontWeight: ReaderWeight = ReaderWeight.Publisher,
     val lineHeight: Int? = null,
+    val customLineHeight: Int = ReaderScale.LineHeight.default,
     val paragraphSpacing: Int? = null,
+    val customParagraphSpacing: Int = ReaderScale.ParagraphSpacing.default,
     val scroll: Boolean = false,
     val horizontalMargins: Int = ReaderScale.HorizontalMargins.default,
     val verticalMargins: Int = ReaderScale.VerticalMargins.default,
@@ -99,7 +104,29 @@ internal data class ReaderLayout(
     val publisherStyles: Boolean = true,
 )
 
-internal val Context.readerAppearanceStore by preferencesDataStore(name = "reader_appearance")
+private val FontKey = stringPreferencesKey("reader_font")
+
+internal object ReaderFontMigration : DataMigration<Preferences> {
+    private val replacements = mapOf(
+        "Serif" to ReaderFont.Literata.name,
+        "SansSerif" to ReaderFont.Inter.name,
+        "Monospace" to ReaderFont.JetBrainsMono.name,
+    )
+
+    override suspend fun shouldMigrate(currentData: Preferences) = currentData[FontKey] in replacements
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val replacement = replacements[currentData[FontKey]] ?: return currentData
+        return currentData.toMutablePreferences().apply { this[FontKey] = replacement }
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
+internal val Context.readerAppearanceStore by preferencesDataStore(
+    name = "reader_appearance",
+    produceMigrations = { listOf(ReaderFontMigration) },
+)
 
 internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: CoroutineScope) {
     private val store = store
@@ -129,7 +156,28 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
     }
 
     suspend fun updateLayout(transform: (ReaderLayout) -> ReaderLayout) {
-        store.edit { preferences -> preferences.writeLayout(transform(read(preferences).layout)) }
+        store.edit { preferences ->
+            val updated = transform(read(preferences).layout)
+            // Readium 3.4.0 gates lineHeight, paragraphSpacing, and textAlign on publisherStyles=false.
+            // Keep the flag enabled for independent settings such as font size, family, and weight.
+            preferences.writeLayout(updated.copy(
+                publisherStyles = updated.lineHeight == null && updated.paragraphSpacing == null &&
+                    updated.alignment == ReaderAlignment.Publisher,
+            ))
+        }
+    }
+
+    suspend fun restorePublisherFormatting() {
+        updateLayout { current -> current.copy(
+            font = ReaderFont.Publisher,
+            fontSize = ReaderScale.FontSize.default,
+            fontWeight = ReaderWeight.Publisher,
+            lineHeight = null,
+            customLineHeight = ReaderScale.LineHeight.default,
+            paragraphSpacing = null,
+            customParagraphSpacing = ReaderScale.ParagraphSpacing.default,
+            alignment = ReaderAlignment.Publisher,
+        ) }
     }
 
     suspend fun reset() {
@@ -149,14 +197,24 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
                 fontSize = (values[FontSizeKey] as? Int)?.takeIf(ReaderScale.FontSize::accepts) ?: ReaderScale.FontSize.default,
                 fontWeight = ReaderWeight.entries.find { it.name == values[WeightKey] } ?: ReaderWeight.Publisher,
                 lineHeight = (values[LineHeightKey] as? Int)?.takeIf(ReaderScale.LineHeight::accepts),
+                customLineHeight = (values[CustomLineHeightKey] as? Int)
+                    ?.takeIf(ReaderScale.LineHeight::accepts)
+                    ?: (values[LineHeightKey] as? Int)?.takeIf(ReaderScale.LineHeight::accepts)
+                    ?: ReaderScale.LineHeight.default,
                 paragraphSpacing = (values[ParagraphKey] as? Int)?.takeIf(ReaderScale.ParagraphSpacing::accepts),
+                customParagraphSpacing = (values[CustomParagraphKey] as? Int)
+                    ?.takeIf(ReaderScale.ParagraphSpacing::accepts)
+                    ?: (values[ParagraphKey] as? Int)?.takeIf(ReaderScale.ParagraphSpacing::accepts)
+                    ?: ReaderScale.ParagraphSpacing.default,
                 scroll = values[ScrollKey] as? Boolean ?: false,
                 horizontalMargins = (values[HorizontalKey] as? Int)?.takeIf(ReaderScale.HorizontalMargins::accepts)
                     ?: ReaderScale.HorizontalMargins.default,
                 verticalMargins = (values[VerticalKey] as? Int)?.takeIf(ReaderScale.VerticalMargins::accepts)
                     ?: ReaderScale.VerticalMargins.default,
                 alignment = ReaderAlignment.entries.find { it.name == values[AlignmentKey] } ?: ReaderAlignment.Publisher,
-                publisherStyles = values[PublisherKey] as? Boolean ?: true,
+                publisherStyles = (values[LineHeightKey] as? Int)?.takeIf(ReaderScale.LineHeight::accepts) == null &&
+                    (values[ParagraphKey] as? Int)?.takeIf(ReaderScale.ParagraphSpacing::accepts) == null &&
+                    (ReaderAlignment.entries.find { it.name == values[AlignmentKey] } ?: ReaderAlignment.Publisher) == ReaderAlignment.Publisher,
             ),
         )
     }
@@ -165,6 +223,8 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
         this[FontKey] = layout.font.name
         this[FontSizeKey] = layout.fontSize
         this[WeightKey] = layout.fontWeight.name
+        this[CustomLineHeightKey] = layout.lineHeight ?: layout.customLineHeight
+        this[CustomParagraphKey] = layout.paragraphSpacing ?: layout.customParagraphSpacing
         layout.lineHeight?.let { this[LineHeightKey] = it } ?: remove(LineHeightKey)
         layout.paragraphSpacing?.let { this[ParagraphKey] = it } ?: remove(ParagraphKey)
         this[ScrollKey] = layout.scroll
@@ -180,11 +240,12 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
         val PageNumbersKey = booleanPreferencesKey("reader_show_page_numbers")
         val KeepScreenAwakeKey = booleanPreferencesKey("reader_keep_screen_awake")
         val ShowBatteryKey = booleanPreferencesKey("reader_show_battery")
-        val FontKey = stringPreferencesKey("reader_font")
         val FontSizeKey = intPreferencesKey("reader_font_size_percent")
         val WeightKey = stringPreferencesKey("reader_font_weight")
         val LineHeightKey = intPreferencesKey("reader_line_height_percent")
+        val CustomLineHeightKey = intPreferencesKey("reader_custom_line_height_percent")
         val ParagraphKey = intPreferencesKey("reader_paragraph_spacing_percent")
+        val CustomParagraphKey = intPreferencesKey("reader_custom_paragraph_spacing_percent")
         val ScrollKey = booleanPreferencesKey("reader_scroll")
         val HorizontalKey = intPreferencesKey("reader_horizontal_margin_percent")
         val VerticalKey = intPreferencesKey("reader_vertical_margin_dp")
@@ -192,7 +253,7 @@ internal class ReaderAppearanceSettings(store: DataStore<Preferences>, scope: Co
         val PublisherKey = booleanPreferencesKey("reader_publisher_styles")
         val ReaderKeys: List<Preferences.Key<*>> = listOf(
             ThemeKey, FullscreenKey, PageNumbersKey, FontKey, FontSizeKey, WeightKey, LineHeightKey,
-            ParagraphKey, ScrollKey, HorizontalKey, VerticalKey, AlignmentKey, PublisherKey, KeepScreenAwakeKey,
+            CustomLineHeightKey, ParagraphKey, CustomParagraphKey, ScrollKey, HorizontalKey, VerticalKey, AlignmentKey, PublisherKey, KeepScreenAwakeKey,
             ShowBatteryKey,
         )
     }

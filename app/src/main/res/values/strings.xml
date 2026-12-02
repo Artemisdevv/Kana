@@ -21,12 +21,12 @@
     <string name="settings_licenses">Open-source licenses</string>
     <string name="settings_appearance_summary">Themes, colors and display mode</string>
     <string name="settings_reading_summary">Typography, layout and reader behavior</string>
+    <string name="reader_font_family_summary">Choose a typeface for EPUB text.</string>
     <string name="settings_library_summary">Display names, sorting and layout</string>
     <string name="settings_storage_summary">Manage books and cached data</string>
     <string name="settings_about_summary">App information, links and licenses</string>
     <string name="settings_about_description">Free and open-source EPUB reader for Android.</string>
     <string name="settings_links_group">Links</string>
-    <string name="settings_license_group">License</string>
     <string name="settings_gpl">GNU General Public License v3.0</string>
     <string name="settings_copyright">Copyright © 2026 Artemisdevv.</string>
     <string name="settings_licenses_summary">Libraries and acknowledgements</string>
@@ -83,6 +83,7 @@
     <string name="library_sort">Sort books</string>
     <string name="library_sort_save_error">Could not save Library naming or sorting preferences.</string>
     <string name="library_display_name">Display name</string>
+    <string name="library_sorting">Sort</string>
     <string name="library_name_filename">Filename</string>
     <string name="library_name_title">Book title</string>
     <string name="library_name_filename_hint">Use the imported filename without its extension.</string>
@@ -136,6 +137,12 @@
     <string name="reader_text">Text</string>
     <string name="reader_layout">Layout</string>
     <string name="reader_font_family">Font family</string>
+    <string name="reader_font_publisher_group">Publisher</string>
+    <string name="reader_font_serif_group">Serif</string>
+    <string name="reader_font_sans_group">Sans serif</string>
+    <string name="reader_font_monospace_group">Monospace &amp; Duospace</string>
+    <string name="reader_font_accessibility_group">Accessibility</string>
+    <string name="reader_font_preview_sentence">The quick brown fox jumps over the lazy dog.</string>
     <string name="reader_font_size">Font size</string>
     <string name="reader_font_weight">Font weight</string>
     <string name="reader_weight_regular">Regular</string>
@@ -143,6 +150,10 @@
     <string name="reader_weight_semibold">Semibold</string>
     <string name="reader_line_spacing">Line spacing</string>
     <string name="reader_paragraph_spacing">Paragraph spacing</string>
+    <string name="reader_default_mode">Default</string>
+    <string name="reader_custom_mode">Custom</string>
+    <string name="reader_restore_publisher_formatting">Restore publisher formatting</string>
+    <string name="reader_restore_publisher_formatting_hint">Reset typography and formatting choices while keeping other reading preferences.</string>
     <string name="reader_reading_mode">Reading mode</string>
     <string name="reader_paginated">Paginated</string>
     <string name="reader_continuous">Continuous scrolling</string>
@@ -166,6 +177,11 @@
     <string name="reader_duospace">IA Writer Duospace</string>
     <string name="reader_open_dyslexic">OpenDyslexic</string>
     <string name="reader_literata">Literata</string>
+    <string name="reader_eb_garamond">EB Garamond</string>
+    <string name="reader_source_serif_4">Source Serif 4</string>
+    <string name="reader_bitter">Bitter</string>
+    <string name="reader_source_sans_3">Source Sans 3</string>
+    <string name="reader_ibm_plex_sans">IBM Plex Sans</string>
     <string name="reader_lora">Lora</string>
     <string name="reader_inter">Inter</string>
     <string name="reader_atkinson_hyperlegible">Atkinson Hyperlegible</string>

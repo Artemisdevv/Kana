@@ -118,6 +118,65 @@ internal fun LibrarySortOptions(library: LibraryViewModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LibraryDisplayNameOptions(library: LibraryViewModel) {
+    val loaded by library.organization.collectAsStateWithLifecycle()
+    val preferences = loaded ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            BookDisplayName.entries.forEachIndexed { index, mode ->
+                SegmentedButton(
+                    selected = preferences.displayName == mode,
+                    onClick = { library.setDisplayName(mode) },
+                    shape = SegmentedButtonDefaults.itemShape(index, BookDisplayName.entries.size),
+                ) {
+                    Text(stringResource(if (mode == BookDisplayName.Filename) R.string.library_name_filename else R.string.library_name_title))
+                }
+            }
+        }
+        SortCaption(if (preferences.displayName == BookDisplayName.Filename) R.string.library_name_filename_hint else R.string.library_name_title_hint)
+    }
+}
+
+@Composable
+internal fun LibrarySortingOptions(library: LibraryViewModel) {
+    val loaded by library.organization.collectAsStateWithLifecycle()
+    val preferences = loaded ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        SortHeading(R.string.library_sort_by)
+        Column(Modifier.selectableGroup()) {
+            for (sort in LibrarySortBy.entries) {
+                val selected = preferences.sortBy == sort
+                Row(
+                    Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { library.setSortBy(sort) }
+                        .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = selected, onClick = null)
+                    Text(stringResource(sort.label), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        SortHeading(R.string.settings_library_sort)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            LibrarySortOrder.entries.forEachIndexed { index, order ->
+                SegmentedButton(
+                    selected = preferences.sortOrder == order,
+                    onClick = { library.setSortOrder(order) },
+                    shape = SegmentedButtonDefaults.itemShape(index, LibrarySortOrder.entries.size),
+                ) { Text(stringResource(if (order == LibrarySortOrder.Ascending) R.string.library_sort_ascending else R.string.library_sort_descending)) }
+            }
+        }
+        SortCaption(when (preferences.sortBy) {
+            LibrarySortBy.Name, LibrarySortBy.Author -> if (preferences.sortOrder == LibrarySortOrder.Ascending) R.string.library_sort_az else R.string.library_sort_za
+            LibrarySortBy.DateImported, LibrarySortBy.LastRead -> if (preferences.sortOrder == LibrarySortOrder.Ascending) R.string.library_sort_oldest else R.string.library_sort_newest
+            LibrarySortBy.FileSize -> if (preferences.sortOrder == LibrarySortOrder.Ascending) R.string.library_sort_smallest else R.string.library_sort_largest
+        })
+    }
+}
+
 private val LibrarySortBy.label: Int
     get() = when (this) {
         LibrarySortBy.Name -> R.string.library_sort_name

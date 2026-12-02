@@ -28,6 +28,12 @@ class ShellNavigationTest {
             val preferences = awaitNode { it.isClickable && it.hasLabel("Reading preferences") }
             assertTrue(preferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             awaitNode { it.text?.toString() == "Reader Theme" }
+            val fontFamily = awaitNode { it.isClickable && it.hasLabel("Font family") }
+            assertTrue(fontFamily.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            awaitNode { it.text?.toString() == "The quick brown fox jumps over the lazy dog." }
+            awaitNode { it.text?.toString() == "Publisher default" }
+            automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+            awaitNode { it.text?.toString() == "Reader Theme" }
 
             val tabs = listOf("Home", "Library", "History", "Settings").map { label ->
                 val tab = awaitNode("tab $label") { (it.isClickable || it.isSelected) && it.hasLabel(label) }
@@ -102,10 +108,10 @@ class ShellNavigationTest {
             awaitNode { it.text?.toString() == "Free and open-source EPUB reader for Android." }
             val versionLabel = instrumentation.targetContext.getString(R.string.settings_brand_version, BuildConfig.VERSION_NAME)
             awaitNode { it.text?.toString() == versionLabel }
-            clickSettingsRow("Open-source licenses", "Application information", "Links", "License")
+            clickSettingsRow("Open-source licenses", "Application information", "Links")
             awaitNode { it.text?.toString() == "Core libraries" }
             automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
-            clickSettingsRow("Open-source licenses", "Application information", "Links", "License")
+            clickSettingsRow("Open-source licenses", "Application information", "Links")
             awaitNode { it.text?.toString() == "Core libraries" }
             clickSettingsBack()
             awaitNode { it.isClickable && it.hasLabel("Open-source licenses") }

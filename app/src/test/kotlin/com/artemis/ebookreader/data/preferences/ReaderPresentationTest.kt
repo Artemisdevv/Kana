@@ -30,7 +30,10 @@ class ReaderPresentationTest {
         assertEquals(layout.copy(lineHeight = null, paragraphSpacing = null, alignment = ReaderAlignment.Publisher),
             layout.effectivePresentation())
         val custom = layout.copy(publisherStyles = false)
-        assertEquals(custom, custom.effectivePresentation())
+        assertEquals(custom.copy(customLineHeight = 170, customParagraphSpacing = 70), custom.effectivePresentation())
+        val inactiveRetained = custom.copy(lineHeight = null, paragraphSpacing = null, customLineHeight = 190, customParagraphSpacing = 90)
+        assertEquals(inactiveRetained.copy(customLineHeight = ReaderScale.LineHeight.default,
+            customParagraphSpacing = ReaderScale.ParagraphSpacing.default), inactiveRetained.effectivePresentation())
     }
 
     @Test

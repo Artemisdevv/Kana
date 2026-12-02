@@ -21,6 +21,7 @@ import com.artemis.ebookreader.data.library.ImportResult
 import com.artemis.ebookreader.data.preferences.ReaderFont
 import com.artemis.ebookreader.data.preferences.ReaderLayout
 import com.artemis.ebookreader.data.preferences.ReaderTheme
+import com.artemis.ebookreader.data.preferences.ReaderWeight
 import com.artemis.ebookreader.feature.reader.PaginationEngine
 import com.artemis.ebookreader.feature.reader.ReaderActivity
 import java.io.File
@@ -58,6 +59,55 @@ class PaginationValidationTest {
     fun requireExplicitOptIn() {
         assumeTrue("Stage the validation EPUBs and pass paginationValidation=true",
             InstrumentationRegistry.getArguments().getString("paginationValidation") == "true")
+    }
+
+    @Test
+    fun newFontsLoadAllStylesAndMatchWorkerPagination() = runBlocking {
+        preservingPreferences {
+            withBook("bench") { book ->
+                app.library.openBook(book.bookId).use { publication ->
+                    val links = publication.publication.readingOrder
+                    for (font in listOf(ReaderFont.EBGaramond, ReaderFont.SourceSerif4, ReaderFont.Bitter,
+                        ReaderFont.SourceSans3, ReaderFont.IBMPlexSans)) {
+                        app.readerAppearance.updateLayout { defaults.copy(font = font, fontWeight = ReaderWeight.Medium) }
+                        withReader(book) { activity, navigator ->
+                            val family = checkNotNull(font.bundled).family
+                            val script = """
+                                (() => {
+                                    window.kanaFontCheck = false;
+                                    const family = '$family';
+                                    const weights = ['400', '500', '600', '700'];
+                                    Promise.all(['normal', 'italic'].flatMap(style =>
+                                        weights.map(weight => document.fonts.load(style + ' ' + weight +
+                                            ' 20px "' + family + '"', 'Reading sample').then(faces =>
+                                            faces.some(face => face.status === 'loaded' && face.style === style)
+                                        ))
+                                    )).then(results => {
+                                        window.kanaFontCheck = results.every(Boolean);
+                                    });
+                                    return getComputedStyle(document.documentElement)
+                                        .getPropertyValue('--USER__fontFamily').includes(family);
+                                })()
+                            """.trimIndent()
+                            withContext(Dispatchers.Main.immediate) {
+                                assertEquals("true", navigator.evaluateJavascript(script))
+                                assertEquals(1.25, navigator.settings.value.fontWeight)
+                                withTimeout(10_000) {
+                                    while (navigator.evaluateJavascript("window.kanaFontCheck") != "true") delay(100)
+                                }
+                            }
+                            val engine = activity.paginationEngine
+                            startUncached(engine)
+                            val result = awaitFinished(engine)
+                            check(result.total != null) { "$family: ${result.status}" }
+                            for ((index, link) in links.withIndex()) {
+                                assertTrue("$family: spine item $index", awaitParity(engine, navigator, index, link))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test
@@ -361,6 +411,77 @@ class PaginationValidationTest {
             assertEquals(null, app.paginationCache.read(digest, "test-cas"))
             app.paginationCache.append(digest, "test-cas", "", "1,")
             assertEquals(null, app.paginationCache.read(digest, "test-cas"))
+        }
+    }
+
+    @Test
+    fun retainedInactiveSpacingDoesNotInvalidateButTypographyDoes() = runBlocking {
+        preservingPreferences {
+            app.readerAppearance.updateLayout { defaults }
+            withBook("bench") { book ->
+                withReader(book, automatic = true) { activity, _ ->
+                    val engine = activity.paginationEngine
+                    val worker = waitFor { activity.supportFragmentManager.findFragmentByTag(WorkerTag) }
+                    waitFor { engine.snapshot()?.takeIf { it.running } }
+
+                    app.readerAppearance.updateLayout {
+                        it.copy(customLineHeight = 180, customParagraphSpacing = 75)
+                    }
+                    delay(350)
+                    assertEquals("Inactive retained values restarted pagination", worker,
+                        main { activity.supportFragmentManager.findFragmentByTag(WorkerTag) })
+                    assertTrue("Worker stopped after changing inactive values", main { engine.snapshot()?.running == true })
+
+                    app.readerAppearance.updateLayout { it.copy(fontSize = 145) }
+                    val restarted = waitFor {
+                        val replacement = activity.supportFragmentManager.findFragmentByTag(WorkerTag)
+                        engine.snapshot()?.takeIf { it.running && it.resumedResources == 0 }?.let {
+                            replacement?.takeIf { it !== worker }
+                        }
+                    }
+                    assertTrue("Effective font size did not restart pagination", restarted !== worker)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun automaticPublisherStylesChangeAndRestoreRealEpubCss() = runBlocking {
+        preservingPreferences {
+            app.readerAppearance.updateLayout { ReaderLayout() }
+            withBook("novel") { book ->
+                withReader(book) { _, navigator ->
+                    val cssState = """
+                        (() => {
+                            const p = document.querySelector('p');
+                            const style = getComputedStyle(p);
+                            return getComputedStyle(document.documentElement).getPropertyValue('--USER__lineHeight').trim()
+                                + '|' + style.lineHeight + '|' + style.textIndent;
+                        })()
+                    """.trimIndent()
+                    suspend fun readCss(): String = withContext(Dispatchers.Main.immediate) {
+                        navigator.evaluateJavascript(cssState).orEmpty()
+                    }
+                    val original = readCss()
+                    assertTrue("No live paragraph CSS: $original", original.contains("|"))
+                    assertTrue(app.readerAppearance.appearance.value!!.layout.publisherStyles)
+
+                    app.readerAppearance.updateLayout { it.copy(lineHeight = 180) }
+                    withTimeout(10_000) {
+                        while (!readCss().contains("1.8")) delay(50)
+                    }
+                    val customized = readCss()
+                    assertTrue("Custom line-height not applied: $customized", customized != original)
+                    assertTrue(!app.readerAppearance.appearance.value!!.layout.publisherStyles)
+
+                    app.readerAppearance.updateLayout { it.copy(lineHeight = null) }
+                    withTimeout(10_000) {
+                        while (!app.readerAppearance.appearance.value!!.layout.publisherStyles) delay(50)
+                        while (readCss().substringAfter('"').substringBefore('"') != original.substringAfter('"').substringBefore('"')) delay(50)
+                    }
+                    assertEquals(original, readCss())
+                }
+            }
         }
     }
 

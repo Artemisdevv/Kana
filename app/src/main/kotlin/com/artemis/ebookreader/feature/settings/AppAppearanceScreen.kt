@@ -80,8 +80,7 @@ internal fun ApplicationAppearance(settings: ApplicationThemeSettings, scope: Co
                 )
             }
         }
-    }
-    SettingsGroup(R.string.settings_app_amoled) {
+        SettingsDivider()
         ListItem(
             headlineContent = { Text(stringResource(R.string.app_amoled_background)) },
             supportingContent = { Text(stringResource(R.string.app_amoled_summary)) },
