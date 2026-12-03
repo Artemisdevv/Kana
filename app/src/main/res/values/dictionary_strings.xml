@@ -3,7 +3,7 @@
     <string name="reader_define">Define</string>
     <string name="dictionary_title">Dictionary</string>
     <string name="dictionary_select_word">Select a word or short phrase to look it up.</string>
-    <string name="dictionary_wordnet">Princeton WordNet 3.0</string>
+    <string name="dictionary_wordnet">Open English WordNet 2025 Plus · Princeton WordNet</string>
     <string name="dictionary_number">%1$d.</string>
     <string name="dictionary_show_more">Show more definitions</string>
     <string name="dictionary_show_less">Show less</string>

@@ -11,31 +11,45 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal const val WORDNET_LICENSE_ASSET = "dictionary/LICENSE-WordNet-3.0.txt"
+internal const val OEWN_LICENSE_ASSET = "dictionary/LICENSE-OEWN.txt"
+internal const val DICTIONARY_FILE = "oewn-2025-plus-v1.sqlite"
+
+// Versioned filenames make upgrades independent of the previously extracted asset. Publish only
+// complete files, and keep the old database until the replacement has been opened successfully.
+internal fun installDictionary(directory: File, copyAsset: (File) -> Unit): File = synchronized(dictionaryInstallLock) {
+    if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Dictionary storage unavailable")
+    val file = File(directory, DICTIONARY_FILE)
+    if (!file.isFile) {
+        val staging = File.createTempFile("dictionary-", ".part", directory)
+        try {
+            copyAsset(staging)
+            if (!staging.renameTo(file)) throw IOException("Could not install dictionary")
+        } finally {
+            staging.delete()
+        }
+    }
+    file
+}
+
+private val dictionaryInstallLock = Any()
 
 internal class OfflineDictionary(private val context: Context) {
     // Initialized on the IO dispatcher by lookup. The immutable database is shared by both readers.
     private val database by lazy {
         val directory = File(context.noBackupFilesDir, "dictionary")
-        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Dictionary storage unavailable")
-        val file = File(directory, "wordnet-3.0-v1.sqlite")
-        if (!file.isFile) {
-            val stagingFile = File(directory, "${file.name}.part")
-            try {
-                context.assets.open("dictionary/wordnet-3.0.sqlite").use { asset ->
-                    stagingFile.outputStream().buffered().use { asset.copyTo(it, 32 * 1024) }
-                }
-                if (!stagingFile.renameTo(file)) throw IOException("Could not install dictionary")
-            } finally {
-                stagingFile.delete()
+        val file = installDictionary(directory) { stagingFile ->
+            context.assets.open("dictionary/oewn-2025-plus.sqlite").use { asset ->
+                stagingFile.outputStream().buffered().use { asset.copyTo(it, 32 * 1024) }
             }
         }
-        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY)
+        val opened = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY)
+        File(directory, "wordnet-3.0-v1.sqlite").delete()
+        opened
     }
 
     suspend fun lookup(query: DictionaryQuery): DictionaryResult = withContext(Dispatchers.IO) {
         try {
-            val entries = lookupWordNet(query.key, { exceptions(query.key) }, ::entry)
-            if (entries.isEmpty()) DictionaryResult.Missing else DictionaryResult.Found(entries)
+            lookupOfflineWord(query.key, ::exceptions, ::entry)
         } catch (_: IOException) {
             DictionaryResult.Unavailable
         } catch (_: SQLiteException) {
@@ -76,7 +90,7 @@ internal class OfflineDictionary(private val context: Context) {
             }
         }
         val meanings = ids.mapNotNull(senses::get).groupBy({ it.first }, { it.second })
-            .map { (part, definitions) -> DictionaryMeaning(part.label, definitions) }
+            .map { (part, definitions) -> DictionaryMeaning(part.label, deduplicateDictionarySenses(definitions)) }
         return meanings.takeIf { it.isNotEmpty() }?.let { DictionaryEntry(word, it) }
     }
 }

@@ -1,0 +1,14 @@
+{
+  "contemporary": ["gaslighting", "ghosting", "selfie", "podcast", "smartphone", "doomscrolling", "binge-watch", "mansplaining", "crowdfunding", "woke"],
+  "informal": ["gobsmacked", "gutted", "skedaddle", "wonky", "dodgy", "chuffed", "snarky", "bamboozle", "kerfuffle", "hangry"],
+  "classics": ["countenance", "obsequious", "betwixt", "wherefore", "henceforth", "thither", "visage", "importunate", "perspicacity", "forsooth"],
+  "literary": ["mellifluous", "susurrus", "numinous", "sonder", "ineffable", "liminal", "laconic", "lugubrious", "sardonic", "halcyon"],
+  "fantasy": ["necromancer", "grimoire", "wyrm", "fae", "paladin", "lich", "dragonborn", "spellbook", "sorceress", "enchanted"],
+  "historical": ["chamberlain", "scullery", "farthing", "maunder", "hansom cab", "reticule", "frock coat", "crinoline", "postilion", "wainscot"],
+  "nonfiction": ["anthropocene", "algorithm", "disinformation", "intersectionality", "microbiome", "neurodiversity", "photosynthesis", "sovereignty", "hegemony", "quantum entanglement"],
+  "phrases": ["red herring", "Achilles' heel", "by and large", "break the ice", "the ball is in your court", "once in a blue moon", "in the nick of time", "cut to the chase", "credit card", "piece of cake"],
+  "spelling": ["colour", "color", "theatre", "theater", "organise", "organize", "grey", "gray", "tyre", "tire"],
+  "inflections": ["children", "went", "mice", "better", "running", "wolves", "thought", "lay", "credit cards", "mothers-in-law"],
+  "names": ["Shakespeare", "Elizabeth Bennet", "Sherlock Holmes", "Cleopatra", "Marie Curie", "Napoleon", "Hogwarts", "Middle-earth", "Tolkien", "Pandora"],
+  "references": ["Trojan horse", "Pandora's box", "Big Brother", "Waterloo", "Kafkaesque", "Orwellian", "Moby-Dick", "sword of Damocles", "Renaissance", "French Revolution"]
+}

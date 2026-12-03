@@ -86,7 +86,7 @@ Report bugs and suggest improvements using [GitHub Issues](https://github.com/Ar
 - [Readium Kotlin Toolkit](https://github.com/readium/kotlin-toolkit) (BSD-3-Clause) — EPUB parsing and navigation
 - [AndroidX / Jetpack](https://developer.android.com/jetpack) (Apache-2.0) — Compose, Room, DataStore, and other libraries
 - [Kotlin](https://kotlinlang.org/) (Apache-2.0) — programming language
-- [WordNet 3.0](https://wordnet.princeton.edu/) (Princeton University license) — offline dictionary data
+- [Open English WordNet 2025 Plus](https://en-word.net/) (CC BY 4.0), derived from [Princeton WordNet](https://wordnet.princeton.edu/) (WordNet license) — adapted offline dictionary data and inflection exceptions
 - [Wiktionary](https://dictionaryapi.dev/) (CC BY-SA) — online dictionary lookups
 - Bundled fonts (SIL Open Font License 1.1): Inter, JetBrains Mono, Lora, Literata, Atkinson Hyperlegible
 - OpenDyslexic (CC BY 3.0 and Bitstream)
