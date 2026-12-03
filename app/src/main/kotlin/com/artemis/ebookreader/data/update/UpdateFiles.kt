@@ -24,7 +24,12 @@ internal data class ApkIdentity(
 internal interface UpdatePackageInfo {
     val sdk: Int
     val installed: ApkIdentity
+    fun currentInstalledVersionCode(): Long = installed.versionCode
     fun inspect(file: File): ApkIdentity?
+}
+
+internal fun interface UpdateFileMover {
+    fun move(source: File, destination: File): Boolean
 }
 
 internal fun verifyApkIdentity(candidate: ApkIdentity?, installed: ApkIdentity, release: KanaRelease, sdk: Int) {
@@ -39,28 +44,37 @@ internal class UpdateFiles(
     private val directory: File,
     private val packages: UpdatePackageInfo,
     private val http: UpdateHttp,
+    private val mover: UpdateFileMover = UpdateFileMover { source, destination -> source.renameTo(destination) },
 ) {
     private val readyDirectory = File(directory, "ready")
     private val apk = File(readyDirectory, "kana-update.apk")
     private val partial = File(directory, "download.part.apk")
     private val metadata = File(directory, "ready.properties")
     private val partialMetadata = File(directory, "ready.part")
+    private val backupApk = File(readyDirectory, "kana-update.previous.apk")
+    private val backupMetadata = File(readyDirectory, "ready.previous.properties")
 
     suspend fun recover(): KanaRelease? = withContext(Dispatchers.IO) {
-        partial.delete()
-        partialMetadata.delete()
+        deleteIfPresent(partial)
+        deleteIfPresent(partialMetadata)
+        restoreInterruptedPromotion()
         try {
             val saved = readMetadata()
             if (saved != null) {
                 verifyFile(apk, saved.release, saved.sha256, currentCoroutineContext()::ensureActive)
+                deleteBestEffort(backupApk)
+                deleteBestEffort(backupMetadata)
                 return@withContext saved.release
             }
-        } catch (_: IOException) {
+        } catch (error: UpdateException) {
+            if (error.problem == UpdateProblem.Storage) throw error
             // An incomplete promotion, modified file, or already-installed version is stale.
         } catch (_: IllegalArgumentException) {
             // Invalid local metadata is stale as well.
+        } catch (_: IOException) {
+            throw UpdateException(UpdateProblem.Storage)
         }
-        removeReady()
+        removeReadyFiles()
         null
     }
 
@@ -99,10 +113,10 @@ internal class UpdateFiles(
             verifyFile(apk, release, saved.sha256, currentCoroutineContext()::ensureActive)
             apk
         } catch (error: IOException) {
-            removeReady()
+            removeReadyFiles()
             throw error
         } catch (_: IllegalArgumentException) {
-            removeReady()
+            removeReadyFiles()
             throw UpdateException(UpdateProblem.InvalidApk)
         }
     }
@@ -133,11 +147,71 @@ internal class UpdateFiles(
                 properties.store(stream, null)
                 stream.fd.sync()
             }
-            if (!partial.renameTo(apk)) throw IOException("Could not move verified APK")
-            if (!partialMetadata.renameTo(metadata)) {
-                removeReady()
-                throw IOException("Could not save update metadata")
+            restoreInterruptedPromotion()
+            if (backupApk.exists() || backupMetadata.exists()) throw UpdateException(UpdateProblem.Storage)
+            if (apk.exists() != metadata.exists()) throw UpdateException(UpdateProblem.Storage)
+            val hadApk = apk.isFile
+            val hadMetadata = metadata.isFile
+            if (hadApk && (!moveFile(apk, backupApk))) throw UpdateException(UpdateProblem.Storage)
+            if (hadMetadata && !moveFile(metadata, backupMetadata)) {
+                restoreInterruptedPromotion()
+                throw UpdateException(UpdateProblem.Storage)
             }
+            if (!moveFile(partial, apk) || !moveFile(partialMetadata, metadata)) {
+                rollbackPromotion()
+                throw UpdateException(UpdateProblem.Storage)
+            }
+            try {
+                val saved = readMetadata()?.takeIf { it.release == release && it.sha256 == digest }
+                    ?: throw UpdateException(UpdateProblem.InvalidApk)
+                verifyFile(apk, release, saved.sha256) {}
+            } catch (error: IOException) {
+                rollbackPromotion()
+                if (error is UpdateException) throw error
+                throw UpdateException(UpdateProblem.Storage)
+            }
+            deleteBestEffort(backupApk)
+            deleteBestEffort(backupMetadata)
+        }
+    }
+
+    private fun restoreInterruptedPromotion() {
+        val hasBackupApk = backupApk.isFile
+        val hasBackupMetadata = backupMetadata.isFile
+        if (hasBackupApk && hasBackupMetadata) {
+            if (isVerifiedReadyPair()) return
+            deleteIfPresent(apk)
+            deleteIfPresent(metadata)
+            if (!moveFile(backupApk, apk)) throw UpdateException(UpdateProblem.Storage)
+            if (!moveFile(backupMetadata, metadata)) {
+                // Keep the old APK in place and its matching metadata in backup for the next recovery.
+                throw UpdateException(UpdateProblem.Storage)
+            }
+        } else if (hasBackupApk && !apk.exists()) {
+            if (!moveFile(backupApk, apk)) throw UpdateException(UpdateProblem.Storage)
+        } else if (hasBackupMetadata && !metadata.exists()) {
+            if (!moveFile(backupMetadata, metadata)) throw UpdateException(UpdateProblem.Storage)
+        }
+    }
+
+    private fun rollbackPromotion() {
+        if (backupApk.exists() || backupMetadata.exists()) {
+            restoreInterruptedPromotion()
+        } else {
+            deleteIfPresent(apk)
+            deleteIfPresent(metadata)
+        }
+    }
+
+    private fun isVerifiedReadyPair(): Boolean {
+        return try {
+            val saved = readMetadata() ?: return false
+            verifyFile(apk, saved.release, saved.sha256) {}
+            true
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
         }
     }
 
@@ -158,9 +232,23 @@ internal class UpdateFiles(
         return SavedUpdate(release, hash).takeIf { validRelease(release) }
     }
 
-    private fun removeReady() {
-        metadata.delete()
-        apk.delete()
+    suspend fun removeReady() = withContext(Dispatchers.IO) { removeReadyFiles() }
+
+    private fun removeReadyFiles() {
+        deleteIfPresent(metadata)
+        deleteIfPresent(apk)
+        deleteIfPresent(backupMetadata)
+        deleteIfPresent(backupApk)
+    }
+
+    private fun moveFile(source: File, destination: File): Boolean = mover.move(source, destination)
+
+    private fun deleteIfPresent(file: File) {
+        if (file.exists() && !file.delete()) throw UpdateException(UpdateProblem.Storage)
+    }
+
+    private fun deleteBestEffort(file: File) {
+        if (file.exists()) file.delete()
     }
 
     companion object {

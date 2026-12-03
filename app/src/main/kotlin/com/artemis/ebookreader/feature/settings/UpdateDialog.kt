@@ -1,6 +1,7 @@
 package com.artemis.ebookreader.feature.settings
 
 import android.text.format.Formatter
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -22,11 +24,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.update.UpdateProblem
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun UpdateDialog(updates: UpdateController, install: () -> Unit, openPermission: () -> Unit) {
     val visible by updates.visible.collectAsStateWithLifecycle()
     val status by updates.status.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val dismissPersistently: () -> Unit = {
+        coroutineScope.launch {
+            if (!updates.dismiss()) Toast.makeText(context, R.string.update_dismissal_save_error, Toast.LENGTH_LONG).show()
+        }
+    }
     if (!visible) return
     val current = status
     val title: Int
@@ -71,7 +81,7 @@ internal fun UpdateDialog(updates: UpdateController, install: () -> Unit, openPe
         }
     }
     AlertDialog(
-        onDismissRequest = { if (canDismiss) updates.dismiss() },
+        onDismissRequest = { if (canDismiss) dismissPersistently() },
         title = { Text(stringResource(title)) },
         text = {
             Column(
@@ -109,10 +119,10 @@ internal fun UpdateDialog(updates: UpdateController, install: () -> Unit, openPe
         confirmButton = {
             val action = confirm
             if (action != null) TextButton(onClick = action.run) { Text(stringResource(action.label)) }
-            else if (canDismiss) TextButton(onClick = updates::dismiss) { Text(stringResource(dismiss)) }
+            else if (canDismiss) TextButton(onClick = dismissPersistently) { Text(stringResource(dismiss)) }
         },
         dismissButton = if (canDismiss && confirm != null) {
-            { TextButton(onClick = updates::dismiss) { Text(stringResource(dismiss)) } }
+            { TextButton(onClick = dismissPersistently) { Text(stringResource(dismiss)) } }
         } else null,
     )
 }

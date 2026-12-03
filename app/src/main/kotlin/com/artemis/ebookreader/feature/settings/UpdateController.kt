@@ -1,6 +1,7 @@
 package com.artemis.ebookreader.feature.settings
 
 import com.artemis.ebookreader.data.preferences.UpdatePreferences
+import com.artemis.ebookreader.data.preferences.shouldPromptForRelease
 import com.artemis.ebookreader.data.update.GithubReleases
 import com.artemis.ebookreader.data.update.KanaRelease
 import com.artemis.ebookreader.data.update.UpdateException
@@ -11,12 +12,15 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 internal sealed interface UpdateStatus {
     data object Idle : UpdateStatus
@@ -48,22 +52,35 @@ internal class UpdateController(
     val status = mutableStatus.asStateFlow()
     private val mutableVisible = MutableStateFlow(false)
     val visible = mutableVisible.asStateFlow()
-    private val dismissed = mutableSetOf<Long>()
     private var recovered = false
     private var ready: KanaRelease? = null
     private var operation: Job? = null
+    @Volatile private var lastAutomaticCheck: Job? = null
     private var checking = false
     private var manualRequested = false
     private var allowAutomaticPrompt = true
     private var settingsWrite: Job? = null
+    private val dismissalWrites = mutableMapOf<Long, Deferred<Boolean>>()
     private var deferredInstall: InstallOutcome? = null
     private var deferredPermission: Boolean? = null
 
     fun onForeground() = check(manual = false)
     fun manualCheck() = check(manual = true)
 
+    fun showCurrent() {
+        if (status.value == UpdateStatus.Idle) manualCheck() else mutableVisible.value = true
+    }
+
     fun setAutomatic(enabled: Boolean) {
-        if (!enabled) allowAutomaticPrompt = false
+        if (!enabled) {
+            allowAutomaticPrompt = false
+            if (checking && !manualRequested) {
+                checking = false
+                manualRequested = false
+                operation?.cancel()
+                mutableStatus.value = ready?.let(UpdateStatus::Ready) ?: UpdateStatus.Idle
+            }
+        }
         settingsWrite?.cancel()
         settingsWrite = scope.launch {
             try {
@@ -80,16 +97,51 @@ internal class UpdateController(
         }
     }
 
-    fun dismiss() {
+    suspend fun dismiss(): Boolean {
         val release = when (val current = status.value) {
             is UpdateStatus.Available -> current.release
             is UpdateStatus.Ready -> current.release
             is UpdateStatus.Failed -> current.release
             else -> null
         }
-        release?.let { dismissed.add(it.code) }
         allowAutomaticPrompt = false
         mutableVisible.value = false
+        if (release == null) return true
+        var pending = dismissalWrites[release.code]
+        if (pending?.isCompleted == true) {
+            if (pending.await()) return true
+            dismissalWrites.remove(release.code)
+            pending = null
+        }
+        if (pending == null) {
+            val write = scope.async(start = CoroutineStart.LAZY) {
+                try {
+                    if (preferences.dismissedReleaseCode.first() != release.code) {
+                        preferences.dismissRelease(release.code)
+                    }
+                    true
+                } catch (_: IOException) {
+                    false
+                }
+            }
+            pending = write
+            dismissalWrites[release.code] = write
+            write.invokeOnCompletion {
+                if (dismissalWrites[release.code] === write) dismissalWrites.remove(release.code)
+            }
+            pending.start()
+        }
+        val result = pending.await()
+        if (!result && dismissalWrites[release.code] === pending) dismissalWrites.remove(release.code)
+        return result
+    }
+
+    suspend fun awaitAutomaticCheckSettled() {
+        lastAutomaticCheck?.join()
+    }
+
+    fun continueDownloadInBackground() {
+        if (status.value is UpdateStatus.Downloading) mutableVisible.value = false
     }
 
     private fun check(manual: Boolean) {
@@ -107,7 +159,7 @@ internal class UpdateController(
         manualRequested = manual
         allowAutomaticPrompt = !manual
         if (manual) mutableStatus.value = UpdateStatus.Checking
-        launchOperation {
+        val checkJob = launchOperation {
             try {
                 if (!recovered) {
                     ready = files.recover()
@@ -124,7 +176,6 @@ internal class UpdateController(
                 if (!manualRequested) {
                     if (ready != null) {
                         if (status.value == UpdateStatus.Idle) mutableStatus.value = UpdateStatus.Ready(checkNotNull(ready))
-                        return@launchOperation
                     }
                     if (!preferences.reserveAutomaticCheck(clock()) && !manualRequested) return@launchOperation
                 }
@@ -136,7 +187,8 @@ internal class UpdateController(
                         mutableStatus.value = UpdateStatus.Ready(downloaded)
                     newer != null -> {
                         mutableStatus.value = UpdateStatus.Available(newer)
-                        if (allowAutomaticPrompt && newer.code !in dismissed) mutableVisible.value = true
+                        val dismissedCode = preferences.dismissedReleaseCode.first()
+                        if (allowAutomaticPrompt && shouldPromptForRelease(newer.code, dismissedCode)) mutableVisible.value = true
                     }
                     else -> mutableStatus.value = UpdateStatus.Current
                 }
@@ -148,6 +200,7 @@ internal class UpdateController(
                 checking = false
             }
         }
+        if (!manual) checkJob?.let { lastAutomaticCheck = it }
     }
 
     fun download(release: KanaRelease) {
@@ -216,19 +269,25 @@ internal class UpdateController(
         }
         when (result) {
             InstallOutcome.Succeeded -> {
-                ready = null
-                mutableVisible.value = false
-                mutableStatus.value = UpdateStatus.Idle
+                if (packages.currentInstalledVersionCode() >= release.code) {
+                    ready = null
+                    scope.launch { files.removeReady() }
+                    mutableVisible.value = false
+                    mutableStatus.value = UpdateStatus.Idle
+                } else {
+                    mutableStatus.value = UpdateStatus.Ready(release, InstallNotice.Failed)
+                }
             }
             InstallOutcome.Cancelled -> mutableStatus.value = UpdateStatus.Ready(release, InstallNotice.Cancelled)
             InstallOutcome.Failed -> mutableStatus.value = UpdateStatus.Ready(release, InstallNotice.Failed)
         }
     }
 
-    private fun launchOperation(block: suspend () -> Unit) {
-        if (operation?.isCompleted == false) return
+    private fun launchOperation(block: suspend () -> Unit): Job? {
+        if (operation?.isCompleted == false) return null
         val job = scope.launch(start = CoroutineStart.LAZY) { block() }
         operation = job
         job.start()
+        return job
     }
 }

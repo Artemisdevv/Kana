@@ -58,6 +58,8 @@ internal class FixtureHttp(
 internal class FixturePackages : UpdatePackageInfo {
     override val installed = testIdentity
     override val sdk = 36
+    var currentVersionCode = installed.versionCode
+    override fun currentInstalledVersionCode() = currentVersionCode
     var candidate: ApkIdentity? = installed.copy(versionCode = testRelease.code, versionName = testRelease.version)
     var inspections = 0
     override fun inspect(file: File): ApkIdentity? {
@@ -151,7 +153,7 @@ class KanaUpdateTest {
         val restarted = UpdateFiles(directory, packages, http)
         assertEquals(testRelease, restarted.recover())
         assertEquals(completed, restarted.installable(testRelease))
-        assertEquals(3, packages.inspections)
+        assertEquals(4, packages.inspections)
         completed.writeBytes(testApkBytes.reversedArray())
         assertProblem(UpdateProblem.Digest) { runBlocking { restarted.installable(testRelease) } }
         assertNull(restarted.recover())
@@ -177,6 +179,61 @@ class KanaUpdateTest {
         assertProblem(UpdateProblem.InvalidApk) { runBlocking { files.download(testRelease) {} } }
         assertNull(files.recover())
         assertFalse(File(directory, "download.part.apk").exists())
+    }
+
+    @Test fun recoversPriorVerifiedPairAfterInterruptedPromotion() = runBlocking {
+        val directory = folder.newFolder()
+        val packages = FixturePackages()
+        val previous = testRelease.copy(tag = "v1.1.0", code = 11)
+        packages.candidate = packages.installed.copy(versionCode = previous.code, versionName = previous.version)
+        val http = FixtureHttp({ _, _ -> testApkBytes }, previous.size)
+        UpdateFiles(directory, packages, http).download(previous) {}
+
+        val ready = File(directory, "ready")
+        val apk = File(ready, "kana-update.apk")
+        val metadata = File(directory, "ready.properties")
+        assertTrue(apk.renameTo(File(ready, "kana-update.previous.apk")))
+        assertTrue(metadata.renameTo(File(ready, "ready.previous.properties")))
+        apk.writeBytes("interrupted replacement".toByteArray())
+        File(directory, "ready.part").writeText("incomplete metadata")
+
+        assertEquals(previous, UpdateFiles(directory, packages, http).recover())
+        assertArrayEquals(testApkBytes, apk.readBytes())
+        assertTrue(metadata.isFile)
+        assertFalse(File(ready, "kana-update.previous.apk").exists())
+        assertFalse(File(ready, "ready.previous.properties").exists())
+    }
+
+    @Test fun failedPromotionAndPartialBackupRestorePreservePairForNextRecovery() = runBlocking {
+        val directory = folder.newFolder()
+        val packages = FixturePackages()
+        val previous = testRelease.copy(tag = "v1.1.0", code = 11)
+        packages.candidate = packages.installed.copy(versionCode = previous.code, versionName = previous.version)
+        val http = FixtureHttp({ _, _ -> testApkBytes }, previous.size)
+        UpdateFiles(directory, packages, http).download(previous) {}
+        packages.candidate = packages.installed.copy(versionCode = testRelease.code, versionName = testRelease.version)
+
+        var moves = 0
+        val failingMover = UpdateFileMover { source, destination ->
+            moves++
+            if (moves == 4 || moves == 6) false else source.renameTo(destination)
+        }
+        val replacement = UpdateFiles(directory, packages, http, failingMover)
+        assertProblem(UpdateProblem.Storage) { runBlocking { replacement.download(testRelease) {} } }
+
+        val ready = File(directory, "ready")
+        val apk = File(ready, "kana-update.apk")
+        val metadata = File(directory, "ready.properties")
+        val backupMetadata = File(ready, "ready.previous.properties")
+        assertArrayEquals(testApkBytes, apk.readBytes())
+        assertFalse(metadata.exists())
+        assertTrue(backupMetadata.isFile)
+
+        packages.candidate = packages.installed.copy(versionCode = previous.code, versionName = previous.version)
+        assertEquals(previous, UpdateFiles(directory, packages, http).recover())
+        assertTrue(metadata.isFile)
+        assertFalse(backupMetadata.exists())
+        assertEquals(previous, UpdateFiles(directory, packages, http).recover())
     }
 }
 

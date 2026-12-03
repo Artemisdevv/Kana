@@ -12,12 +12,17 @@ import java.security.MessageDigest
 
 internal class AndroidUpdatePackageInfo(context: Context) : UpdatePackageInfo {
     private val manager = context.packageManager
+    private val packageName = context.packageName
     override val sdk: Int get() = Build.VERSION.SDK_INT
     @Suppress("DEPRECATION")
     private val signingFlags = if (sdk >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
 
     @Suppress("DEPRECATION")
-    override val installed = manager.getPackageInfo(context.packageName, signingFlags).identity()
+    override val installed = manager.getPackageInfo(packageName, signingFlags).identity()
+
+    @Suppress("DEPRECATION")
+    override fun currentInstalledVersionCode(): Long =
+        PackageInfoCompat.getLongVersionCode(manager.getPackageInfo(packageName, 0))
 
     @Suppress("DEPRECATION")
     override fun inspect(file: File): ApkIdentity? {
