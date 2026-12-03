@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -119,6 +121,8 @@ internal fun SettingsScreen(
     selectedPage: SettingsPage? = null,
     wide: Boolean = false,
 ) {
+    val updaterStatus by updates.status.collectAsStateWithLifecycle()
+    val updateIndicator = updaterStatus is UpdateStatus.Available || updaterStatus is UpdateStatus.Ready
     if (page == SettingsPage.Reading) {
         ReadingPreferences(readerAppearance, scope, Modifier.fillMaxSize(), bottomPadding = bottomPadding,
             onOpenFontFamily = { onOpenPage(SettingsPage.FontFamily) })
@@ -130,7 +134,7 @@ internal fun SettingsScreen(
     }
     SettingsColumn(bottomPadding) {
         when (page) {
-            null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion)
+            null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion, updateIndicator)
             SettingsPage.Appearance -> ApplicationAppearance(appAppearance, scope)
             SettingsPage.Library -> {
                 SettingsGroup(R.string.library_layout) {
@@ -140,7 +144,7 @@ internal fun SettingsScreen(
                 SettingsGroup(R.string.library_sorting) { LibrarySortingOptions(library) }
             }
             SettingsPage.Dictionary -> DictionarySettingsPage()
-            SettingsPage.Backup -> SettingsLanding(null, onOpenPage, updates.installedVersion)
+            SettingsPage.Backup -> SettingsLanding(null, onOpenPage, updates.installedVersion, updateIndicator)
             SettingsPage.Storage -> StorageSettings(importing, onImportBook)
             SettingsPage.Updates -> UpdateSettingsPage(updates)
             SettingsPage.About -> ApplicationInfo(updates.installedVersion, onOpenPage)
@@ -210,7 +214,7 @@ internal fun SettingsDivider() {
 }
 
 @Composable
-private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPage) -> Unit, version: String) {
+private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPage) -> Unit, version: String, updateIndicator: Boolean) {
     SettingsBrand(version)
     SettingsPageGroup(R.string.settings_preferences_group,
         listOf(SettingsPage.Appearance, SettingsPage.Reading, SettingsPage.Library).map { it.entry(onOpenPage) }, selectedPage)
@@ -219,7 +223,7 @@ private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPa
         SettingsEntry(SettingsPage.Backup.title, SettingsPage.Backup.summary, SettingsPage.Backup.icon),
     ), selectedPage)
     SettingsPageGroup(R.string.settings_general_group, listOf(
-        SettingsPage.Dictionary.entry(onOpenPage), SettingsPage.Updates.entry(onOpenPage), SettingsPage.About.entry(onOpenPage),
+        SettingsPage.Dictionary.entry(onOpenPage), SettingsPage.Updates.entry(onOpenPage).copy(indicator = updateIndicator), SettingsPage.About.entry(onOpenPage),
     ), selectedPage)
 }
 
@@ -278,15 +282,41 @@ private fun SettingsBrand(version: String, @StringRes description: Int? = null) 
 @Composable
 private fun UpdateSettingsPage(updates: UpdateController) {
     val automatic by updates.automatic.collectAsStateWithLifecycle(initialValue = true)
-    SettingsGroup(R.string.settings_app_information) {
-        SettingsDetail(R.string.settings_version, updates.installedVersion)
+    val status by updates.status.collectAsStateWithLifecycle()
+    SettingsGroup(R.string.update_installed_label) {
+        ListItem(headlineContent = { Text(stringResource(R.string.update_installed_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            supportingContent = { Text(updates.installedVersion, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent))
     }
-    SettingsPageGroup(R.string.settings_update_options, listOf(
-        SettingsEntry(R.string.settings_updates, R.string.update_check_summary, R.drawable.ic_settings_updates,
-            action = updates::manualCheck),
-        SettingsEntry(R.string.update_automatic, R.string.update_automatic_summary, R.drawable.ic_settings_updates,
-            checked = automatic, action = { updates.setAutomatic(!automatic) }),
-    ))
+    SettingsGroup(R.string.update_status_card_title) {
+        ListItem(headlineContent = { Text(stringResource(when (status) {
+            UpdateStatus.Idle -> R.string.update_status_idle
+            UpdateStatus.Checking -> R.string.update_checking
+            UpdateStatus.Current -> R.string.update_current
+            is UpdateStatus.Available -> R.string.update_available
+            is UpdateStatus.Downloading -> R.string.update_downloading
+            is UpdateStatus.Ready -> R.string.update_status_ready
+            is UpdateStatus.PreparingInstall -> R.string.update_verifying
+            is UpdateStatus.Installing -> R.string.update_installing
+            is UpdateStatus.Failed -> R.string.update_failed
+        })) }, supportingContent = { Text(when (val current = status) {
+            UpdateStatus.Idle -> stringResource(R.string.update_check_summary)
+            UpdateStatus.Checking -> stringResource(R.string.update_status_checking_description)
+            UpdateStatus.Current -> stringResource(R.string.update_status_current_description)
+            is UpdateStatus.Available -> stringResource(R.string.update_version, current.release.version)
+            is UpdateStatus.Downloading -> stringResource(R.string.update_progress, (current.bytes * 100 / current.release.size).toInt())
+            is UpdateStatus.Ready -> stringResource(R.string.update_version, current.release.version)
+            is UpdateStatus.PreparingInstall -> stringResource(R.string.update_status_preparing_description)
+            is UpdateStatus.Installing -> stringResource(R.string.update_status_installing_description)
+            is UpdateStatus.Failed -> stringResource(R.string.update_status_failed_description)
+        }) },
+            leadingContent = { Icon(painterResource(R.drawable.ic_settings_updates), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            trailingContent = { Icon(painterResource(R.drawable.ic_settings_chevron), contentDescription = null) },
+            modifier = Modifier.clickable(role = Role.Button, onClick = updates::showCurrent),
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+    }
+    SettingsPageGroup(R.string.settings_update_options, listOf(SettingsEntry(R.string.update_automatic_new, R.string.update_automatic_new_summary, R.drawable.ic_settings_updates,
+        checked = automatic, action = { updates.setAutomatic(!automatic) })))
 }
 
 private data class SettingsEntry(
@@ -296,10 +326,11 @@ private data class SettingsEntry(
     val page: SettingsPage? = null,
     val checked: Boolean? = null,
     val action: (() -> Unit)? = null,
+    val indicator: Boolean = false,
 )
 
 private fun SettingsPage.entry(onOpenPage: (SettingsPage) -> Unit): SettingsEntry =
-    SettingsEntry(title, summary, icon, this) { onOpenPage(this) }
+    SettingsEntry(title, summary, icon, this, action = { onOpenPage(this) })
 
 @Composable
 private fun SettingsPageGroup(
@@ -323,8 +354,11 @@ private fun SettingsPageGroup(
                 leadingContent = { Icon(painterResource(entry.icon), contentDescription = null) },
                 trailingContent = entry.action?.let {
                     {
-                        if (entry.checked != null) Switch(checked = entry.checked, onCheckedChange = null)
-                        else Icon(painterResource(R.drawable.ic_settings_chevron), contentDescription = null)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (entry.indicator) Surface(Modifier.size(8.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary) {}
+                            if (entry.checked != null) Switch(checked = entry.checked, onCheckedChange = null)
+                            else Icon(painterResource(R.drawable.ic_settings_chevron), contentDescription = null)
+                        }
                     }
                 },
                 modifier = Modifier.then(entry.action?.let { action ->
@@ -477,3 +511,4 @@ private fun LicenseRow(license: License, onSelect: (License) -> Unit) {
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
 }
+

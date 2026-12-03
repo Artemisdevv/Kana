@@ -37,4 +37,27 @@
     <string name="update_invalid_apk">The download is not a valid, compatible Kana update.</string>
     <string name="update_signing_error">The update uses a different signing key from this installation. Debug and performance builds usually use a different key from official releases.</string>
     <string name="update_digest_error">The APK failed its SHA-256 integrity check.</string>
+    <string name="update_installed_label">Installed version</string>
+    <string name="update_status_idle">Check for updates</string>
+    <string name="update_status_checking_description">Looking for a newer Kana release.</string>
+    <string name="update_status_current_description">You’re using the latest available version.</string>
+    <string name="update_status_ready">Update ready to install</string>
+    <string name="update_status_preparing_description">Verifying the downloaded update.</string>
+    <string name="update_status_installing_description">Waiting for Android’s installer.</string>
+    <string name="update_status_failed_description">Tap to review the issue and try again.</string>
+    <string name="update_automatic_new">Automatically check for updates</string>
+    <string name="update_automatic_new_summary">Check for new releases periodically</string>
+    <string name="update_status_card_title">Update status</string>
+    <string name="update_screen_title">Software update</string>
+    <string name="update_full_available">A new update is here</string>
+    <string name="update_full_ready">Ready to install</string>
+    <string name="update_install_now">Install now</string>
+    <string name="update_install_later">Install later</string>
+    <string name="update_maybe_later">Maybe later</string>
+    <string name="update_whats_new">What’s new</string>
+    <string name="update_size_label">Download size</string>
+    <string name="update_installer_handling">Android’s package installer is handling the installation. Kana will return when it finishes.</string>
+    <string name="update_continue_background">Continue in background</string>
+    <string name="update_back_download_choice">Keep downloading while you return to Kana, or cancel and remove the partial download?</string>
+    <string name="update_dismissal_save_error">Kana hid this update, but couldn’t save that choice. It may be shown again automatically.</string>
 </resources>
