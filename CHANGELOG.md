@@ -4,13 +4,11 @@
 
 ### New Features
 - **Web search with in-app browser** — Search the web and open results in an expandable sheet from the reader
-- **Online dictionary lookup** — Look up words online with privacy controls and preference toggles
 - **Expanded font selection** — Choose from additional bundled fonts (Bitter, EB Garamond, IBM Plex Sans, Source Sans 3, Source Serif 4)
 - **Full-screen software updates** — New full-screen update screen with the Kana app icon, release notes, download progress, and install actions
 
 ### Improvements
-- Smarter dictionary matching — handles contractions, inflections, and compound fallbacks
-- Updated offline dictionary — Open English WordNet 2025 Plus
+- **Improved dictionary experience** — Updated offline dictionary to Open English WordNet 2025 Plus, improved matching for contractions, inflections and compound words, and added automatic online definitions alongside offline results, with configurable lookup preferences and privacy controls.
 - Reader typography preferences — adjust paragraph spacing and related typography settings
 - Status bar visibility — stays in sync with floating reader controls in fullscreen mode
 - Web search Close button — repositioned after Expand/Collapse
