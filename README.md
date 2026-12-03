@@ -49,6 +49,8 @@ See the [changelog](CHANGELOG.md) for what changed in each documented version.
 - System light/dark theme and Material You colors
 - Offline dictionary (WordNet) and online dictionary (Wiktionary)
 - Export books to a directory
+- Search the web and read results in an expandable in-app browser sheet
+- Software updates with a full-screen updater, persistent dismissal, and background downloads
 
 ## Known limitations
 
