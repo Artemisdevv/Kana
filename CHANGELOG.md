@@ -2,19 +2,26 @@
 
 ## v1.2.0
 
-- Search the web and open results in an expandable in-app browser sheet from the reader
-- Look up words online with automatic dictionary lookup, privacy controls, and preference toggles
-- Improved dictionary matching with contractions, inflections, and compound fallbacks
-- Offline dictionary upgraded to Open English WordNet 2025 Plus
-- Full-screen software update screen with the Kana app icon, release notes, download progress, and install actions
-- Updates can be dismissed persistently and downloads continue in the background
-- APK recovery and installation correctness fixes for interrupted updates
-- Update settings page shows live update status (checking, downloading, ready, installing, failed)
-- Page numbers stay stable during navigation and across theme changes
-- Reader status bar stays in sync with floating controls in fullscreen mode
-- Choose from an expanded bundled font selection (Bitter, EB Garamond, IBM Plex Sans, Source Sans 3, Source Serif 4)
-- Adjust paragraph spacing and other reader typography preferences
-- Battery indicator geometry refined in the reader footer
+### New Features
+- **Web search with in-app browser** — Search the web and open results in an expandable sheet from the reader
+- **Online dictionary lookup** — Look up words online with privacy controls and preference toggles
+- **Expanded font selection** — Choose from additional bundled fonts (Bitter, EB Garamond, IBM Plex Sans, Source Sans 3, Source Serif 4)
+- **Full-screen software updates** — New full-screen update screen with the Kana app icon, release notes, download progress, and install actions
+
+### Improvements
+- Smarter dictionary matching — handles contractions, inflections, and compound fallbacks
+- Updated offline dictionary — Open English WordNet 2025 Plus
+- Reader typography preferences — adjust paragraph spacing and related typography settings
+- Status bar visibility — stays in sync with floating reader controls in fullscreen mode
+- Web search Close button — repositioned after Expand/Collapse
+- Live update status — settings page shows checking, downloading, ready, installing, and failed states
+- Persistent update dismissal — hidden updates stay hidden unless a newer release arrives
+- Background downloads — updates can keep downloading while you use Kana
+
+### Bug Fixes
+- Page numbers remain stable during navigation and across theme changes
+- Fixed reader footer spacing asymmetry caused by EPUB margins
+- Refined battery indicator geometry in the reader footer
 
 Updating from v1.1.0 preserves your library, reading history, saved positions, bookmarks, highlights, and preferences.
 
