@@ -149,12 +149,12 @@ internal fun BrowserToolbar(
     onExternal: () -> Unit, onExpand: () -> Unit,
 ) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        SearchButton("×", stringResource(R.string.search_close), true, onClose)
         SearchButton("‹", stringResource(R.string.search_back), canBack, onBack)
         SearchButton("›", stringResource(R.string.search_forward), canForward, onForward)
         SearchButton("↻", stringResource(R.string.search_refresh), true, onRefresh)
         SearchButton("↗", stringResource(R.string.search_external), true, onExternal)
         SearchButton(if (expanded) "⌄" else "⌃", stringResource(if (expanded) R.string.search_collapse else R.string.search_expand), true, onExpand)
+        SearchButton("×", stringResource(R.string.search_close), true, onClose)
     }
 }
 
