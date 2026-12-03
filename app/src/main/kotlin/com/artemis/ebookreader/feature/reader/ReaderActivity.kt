@@ -141,6 +141,7 @@ internal class ReaderActivity : FragmentActivity() {
     private var topControlsHidden by mutableStateOf(true)
     private var bottomControlsHidden by mutableStateOf(true)
     private var dictionarySelection by mutableStateOf<String?>(null)
+    private var searchSelection by mutableStateOf<String?>(null)
     private var selectionCaptureJob: Job? = null
     private var selectionMenu by mutableStateOf<SelectionMenu?>(null)
     private var highlightMenu by mutableStateOf<HighlightMenu?>(null)
@@ -249,7 +250,7 @@ internal class ReaderActivity : FragmentActivity() {
         val root = findViewById<ReaderSelectionLayout>(R.id.reader_root)
         readerRoot = root
         root.canShowSelection = {
-            didDisplay && reflowable && navigator != null && dictionarySelection == null && noteDraft == null &&
+            didDisplay && reflowable && navigator != null && dictionarySelection == null && searchSelection == null && noteDraft == null &&
                 !showBookmarks && !showChapters && preferenceTab == null && highlightRemoval == null
         }
         root.hasSelection = { selectionMenu != null }
@@ -374,10 +375,11 @@ internal class ReaderActivity : FragmentActivity() {
                         }
                     }
                     dictionarySelection?.takeIf { topControlsHidden && bottomControlsHidden }?.let { selection ->
-                        ReaderDictionarySheet(selection, app.offlineDictionary, appearance.fullscreen, palette.dark) {
+                        ReaderDictionarySheet(selection, app.offlineDictionary, app.dictionarySettings, appearance.fullscreen, palette.dark) {
                             dictionarySelection = null
                         }
                     }
+                    searchSelection?.let { selection -> ReaderSearch(selection) { searchSelection = null } }
                     selectionMenu?.let { menu ->
                         ReaderHighlightMenu(
                             menu.anchor,
@@ -385,6 +387,9 @@ internal class ReaderActivity : FragmentActivity() {
                             actions = listOf(
                                 ReaderMenuAction(R.string.highlight_copy, R.drawable.ic_passage_copy) {
                                     useSelection(menu.session) { locator -> copyPassage(locator.text.highlight.orEmpty()) }
+                                },
+                                ReaderMenuAction(R.string.reader_search, R.drawable.ic_search) {
+                                    useSelection(menu.session) { locator -> searchSelection = locator.text.highlight.orEmpty() }
                                 },
                                 ReaderMenuAction(R.string.reader_define, R.drawable.ic_search) {
                                     useSelection(menu.session, allowEmpty = true) { locator ->

@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="reader_define">Define</string>
+    <string name="reader_search">Search</string>
+    <string name="search_close">Close search</string>
+    <string name="search_back">Back</string>
+    <string name="search_forward">Forward</string>
+    <string name="search_refresh">Refresh</string>
+    <string name="search_external">Open in browser</string>
+    <string name="search_expand">Expand browser</string>
+    <string name="search_collapse">Collapse browser</string>
+    <string name="search_load_failed">This page could not be loaded.</string>
+    <string name="search_retry">Retry</string>
     <string name="dictionary_title">Dictionary</string>
     <string name="dictionary_settings_summary">Online definitions and privacy</string>
     <string name="dictionary_automatic">Automatic online definitions</string>
