@@ -28,7 +28,7 @@ import com.artemis.ebookreader.R
 import com.artemis.ebookreader.feature.library.LibraryViewModel
 import com.artemis.ebookreader.feature.reader.ReaderActivity
 import com.artemis.ebookreader.feature.settings.InstallOutcome
-import com.artemis.ebookreader.feature.settings.UpdateDialog
+import com.artemis.ebookreader.feature.settings.FullScreenUpdate
 import com.artemis.ebookreader.ui.theme.EBookReaderTheme
 import com.artemis.ebookreader.ui.theme.appColorScheme
 import kotlinx.coroutines.launch
@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
                     startActivity(ReaderActivity.intent(this, bookId), legacyTransition)
                 }
                 if (activityState == Lifecycle.State.RESUMED) {
-                    UpdateDialog(app.updates, ::requestUpdateInstall, ::openInstallPermission)
+                    FullScreenUpdate(app.updates, ::requestUpdateInstall, ::openInstallPermission)
                 }
             }
         }
