@@ -3,25 +3,31 @@
 ## v1.2.0
 
 ### New Features
-- **Web search with in-app browser** — Search the web and open results in an expandable sheet from the reader
-- **Expanded font selection** — Choose from additional bundled fonts (Bitter, EB Garamond, IBM Plex Sans, Source Sans 3, Source Serif 4)
-- **Full-screen software updates** — New full-screen update screen with the Kana app icon, release notes, download progress, and install actions
+- **Web search with in-app browser** — Search selected text directly from the reader and browse results in an expandable browser without leaving your book.
+- **Full-screen software updater** — A redesigned update experience with the Kana app icon, release notes, download progress and installation controls.
+- **Paragraph spacing** — Customize spacing between paragraphs independently of line height, with Default and Custom options.
+- **Library display names** — Choose whether books are displayed using their title or filename.
 
 ### Improvements
-- **Improved dictionary experience** — Updated offline dictionary to Open English WordNet 2025 Plus, improved matching for contractions, inflections and compound words, and added automatic online definitions alongside offline results, with configurable lookup preferences and privacy controls.
-- Reader typography preferences — adjust paragraph spacing and related typography settings
-- Status bar visibility — stays in sync with floating reader controls in fullscreen mode
-- Web search Close button — repositioned after Expand/Collapse
-- Live update status — settings page shows checking, downloading, ready, installing, and failed states
-- Persistent update dismissal — hidden updates stay hidden unless a newer release arrives
-- Background downloads — updates can keep downloading while you use Kana
+- **Improved dictionary experience** — Upgraded the offline dictionary to Open English WordNet 2025 Plus, improved matching for contractions, inflections and compound words, and introduced automatic online definitions alongside offline results with configurable preferences and privacy controls.
+- **Expanded font selection** — Added five bundled fonts: Bitter, EB Garamond, IBM Plex Sans, Source Sans 3 and Source Serif 4.
+- **Redesigned font picker** — A dedicated font selection screen with categorized fonts and visual previews, accessible from both Settings and the reader.
+- **Refined reading preferences** — Improved organization of typography, appearance and layout controls, with clearer spacing options and an option to restore publisher formatting.
+- **Improved library sorting** — Expanded sorting controls with clearer options and ascending or descending ordering.
+- **Refined battery indicator** — Improved battery icon proportions, thickness and overall appearance in the reader footer.
+- **Fullscreen reading improvements** — The Android status bar now appears and disappears alongside the floating reader controls.
+- **Redesigned update settings** — View the installed version and live update status directly from Settings.
+- **Background update downloads** — Continue using Kana while an update downloads.
+- **Persistent update dismissal** — Dismiss an available update without being repeatedly prompted for the same release.
+- **Improved update installation handling** — Install downloaded updates later, recover downloaded packages after restarting the app and handle installation permissions and failures more gracefully.
 
 ### Bug Fixes
-- Page numbers remain stable during navigation and across theme changes
-- Fixed reader footer spacing asymmetry caused by EPUB margins
-- Refined battery indicator geometry in the reader footer
+- Improved page-number stability during page turns, reducing temporary missing page numbers.
+- Fixed unnecessary full-book pagination recalculations when changing reader colors and compatible themes.
+- Fixed unnecessary pagination recalculations when modifying inactive custom spacing preferences.
+- Fixed uneven reader footer spacing caused by EPUB margins.
 
-Updating from v1.1.0 preserves your library, reading history, saved positions, bookmarks, highlights, and preferences.
+Updating from v1.1.0 preserves your library, reading history, saved positions, bookmarks, highlights and preferences.
 
 ## v1.1.0
 
