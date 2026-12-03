@@ -7,7 +7,14 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
+import com.artemis.ebookreader.app.EBookReaderApplication
 import com.artemis.ebookreader.app.MainActivity
+import com.artemis.ebookreader.feature.settings.UpdateStatus
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,6 +23,28 @@ class ShellNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation = instrumentation.uiAutomation
     private val appName get() = instrumentation.targetContext.getString(R.string.app_name)
+    private var automaticChecksBeforeTest: Boolean? = null
+
+    @Before
+    fun disableAutomaticUpdaterPromptsDuringNavigationTests() {
+        val updates = (instrumentation.targetContext.applicationContext as EBookReaderApplication).updates
+        runBlocking {
+            automaticChecksBeforeTest = updates.automatic.first()
+            instrumentation.runOnMainSync { updates.setAutomatic(false) }
+            withTimeout(10_000) { updates.automatic.first { !it } }
+            withTimeout(20_000) { updates.awaitAutomaticCheckSettled() }
+        }
+    }
+
+    @After
+    fun restoreAutomaticUpdaterPreference() {
+        val previous = automaticChecksBeforeTest ?: return
+        val updates = (instrumentation.targetContext.applicationContext as EBookReaderApplication).updates
+        runBlocking {
+            instrumentation.runOnMainSync { updates.setAutomatic(previous) }
+            withTimeout(10_000) { updates.automatic.first { it == previous } }
+        }
+    }
 
     @Test
     fun rapidPrimaryNavigationReturnsToSettingsLandingPage() {
@@ -100,8 +129,13 @@ class ShellNavigationTest {
 
             clickSettingsRow("Updates", "Preferences", "Data & storage", "General")
             awaitNode { it.text?.toString() == "Installed version" }
-            awaitNode { it.isClickable && it.hasLabel("Check for updates") }
-            awaitNode { it.isCheckable && it.hasLabel("Automatic update checks") }
+            val expectedStatus = expectedStatusLabel(
+                (instrumentation.targetContext.applicationContext as EBookReaderApplication).updates.status.value,
+            )
+            awaitNode {
+                it.isClickable && it.hasLabel(expectedStatus)
+            }
+            awaitNode { it.isCheckable && it.hasLabel("Automatically check for updates") }
             clickSettingsBack()
 
             clickSettingsRow(instrumentation.targetContext.getString(R.string.settings_about), "Preferences", "Data & storage", "General")
@@ -124,6 +158,18 @@ class ShellNavigationTest {
         val back = instrumentation.targetContext.getString(R.string.navigate_back)
         val button = awaitNode { it.isClickable && it.hasLabel(back) }
         assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    private fun expectedStatusLabel(status: UpdateStatus): String = when (status) {
+        UpdateStatus.Idle -> instrumentation.targetContext.getString(R.string.update_status_idle)
+        UpdateStatus.Checking -> instrumentation.targetContext.getString(R.string.update_checking)
+        UpdateStatus.Current -> "$appName is up to date"
+        is UpdateStatus.Available -> instrumentation.targetContext.getString(R.string.update_available)
+        is UpdateStatus.Downloading -> instrumentation.targetContext.getString(R.string.update_downloading)
+        is UpdateStatus.Ready -> instrumentation.targetContext.getString(R.string.update_status_ready)
+        is UpdateStatus.PreparingInstall -> instrumentation.targetContext.getString(R.string.update_verifying)
+        is UpdateStatus.Installing -> instrumentation.targetContext.getString(R.string.update_installing)
+        is UpdateStatus.Failed -> instrumentation.targetContext.getString(R.string.update_failed)
     }
 
     private fun clickSettingsRow(label: String, vararg groups: String) {
@@ -171,7 +217,16 @@ class ShellNavigationTest {
         }
         val selected = automation.rootInActiveWindow?.find(AccessibilityNodeInfo::isSelected)
         val selectedLabel = selected?.find { it.text != null }?.text
-        throw AssertionError("Expected $description was not visible. Selected label: $selectedLabel")
+        val visibleNodes = buildList {
+            fun collect(node: AccessibilityNodeInfo?) {
+                if (node == null) return
+                val label = node.text?.toString() ?: node.contentDescription?.toString()
+                if (!label.isNullOrBlank()) add("$label [clickable=${node.isClickable}, selected=${node.isSelected}]")
+                for (index in 0 until node.childCount) collect(node.getChild(index))
+            }
+            collect(automation.rootInActiveWindow)
+        }
+        throw AssertionError("Expected $description was not visible. Selected label: $selectedLabel. UI: ${visibleNodes.joinToString(" | ")}")
     }
 
     private fun AccessibilityNodeInfo.hasLabel(label: String): Boolean =
