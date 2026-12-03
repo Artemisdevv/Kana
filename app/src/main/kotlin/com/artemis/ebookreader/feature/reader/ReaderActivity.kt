@@ -372,14 +372,16 @@ internal class ReaderActivity : FragmentActivity() {
                             verticalText = verticalText,
                         ) {
                             preferenceTab = null
+                            applyBarVisibility()
                         }
                     }
                     dictionarySelection?.takeIf { topControlsHidden && bottomControlsHidden }?.let { selection ->
                         ReaderDictionarySheet(selection, app.offlineDictionary, app.dictionarySettings, appearance.fullscreen, palette.dark) {
                             dictionarySelection = null
+                            applyBarVisibility()
                         }
                     }
-                    searchSelection?.let { selection -> ReaderSearch(selection) { searchSelection = null } }
+                    searchSelection?.let { selection -> ReaderSearch(selection) { searchSelection = null; applyBarVisibility() } }
                     selectionMenu?.let { menu ->
                         ReaderHighlightMenu(
                             menu.anchor,
@@ -606,8 +608,14 @@ internal class ReaderActivity : FragmentActivity() {
     private fun applyBarVisibility() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (appearance.fullscreen) hide(WindowInsetsCompat.Type.systemBars())
-            else show(WindowInsetsCompat.Type.systemBars())
+            if (!appearance.fullscreen) {
+                show(WindowInsetsCompat.Type.systemBars())
+            } else if (controlsVisible) {
+                show(WindowInsetsCompat.Type.statusBars())
+                hide(WindowInsetsCompat.Type.navigationBars())
+            } else {
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -652,6 +660,7 @@ internal class ReaderActivity : FragmentActivity() {
 
     private fun openPreferences(tab: ReadingPreferenceTab) {
         controlsVisible = false
+        applyBarVisibility()
         refreshBookmarkMatch()
         pendingReaderSheetBack.isEnabled = !(topControlsHidden && bottomControlsHidden)
         chapterTitleJob?.cancel()
@@ -661,6 +670,7 @@ internal class ReaderActivity : FragmentActivity() {
 
     private fun hideControlsForPassage() {
         controlsVisible = false
+        applyBarVisibility()
         refreshBookmarkMatch()
         chapterTitleJob?.cancel()
     }
@@ -1294,6 +1304,7 @@ internal class ReaderActivity : FragmentActivity() {
                     y > viewport.height * 0.15f && y < viewport.height * 0.85f
                 if (!inCenter) return false
                 controlsVisible = !controlsVisible
+                applyBarVisibility()
                 if (controlsVisible) {
                     topControlsHidden = false
                     bottomControlsHidden = false
