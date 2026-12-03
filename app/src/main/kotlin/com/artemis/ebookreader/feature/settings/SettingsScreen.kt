@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.dictionary.WORDNET_LICENSE_ASSET
+import com.artemis.ebookreader.data.dictionary.OEWN_LICENSE_ASSET
 import com.artemis.ebookreader.data.preferences.ApplicationThemeSettings
+import com.artemis.ebookreader.app.EBookReaderApplication
 import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.ReaderAppearanceSettings
 import com.artemis.ebookreader.data.preferences.ReaderFont
@@ -76,6 +78,7 @@ import com.artemis.ebookreader.feature.library.LibraryViewModel
 import com.artemis.ebookreader.ui.Motion
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 internal enum class SettingsPage(
     @param:StringRes @get:StringRes val title: Int,
@@ -85,6 +88,7 @@ internal enum class SettingsPage(
     Appearance(R.string.appearance, R.string.settings_appearance_summary, R.drawable.ic_contrast),
     Reading(R.string.reading_preferences, R.string.settings_reading_summary, R.drawable.ic_book),
     Library(R.string.settings_library_preferences, R.string.settings_library_summary, R.drawable.ic_grid),
+    Dictionary(R.string.dictionary_title, R.string.dictionary_settings_summary, R.drawable.ic_search),
     Backup(R.string.settings_backup, R.string.settings_coming_soon, R.drawable.ic_settings_backup),
     Storage(R.string.settings_storage, R.string.settings_storage_summary, R.drawable.ic_settings_storage),
     Updates(R.string.settings_updates_page, R.string.settings_updates_page_summary, R.drawable.ic_settings_updates),
@@ -135,6 +139,7 @@ internal fun SettingsScreen(
                 SettingsGroup(R.string.library_display_name) { LibraryDisplayNameOptions(library) }
                 SettingsGroup(R.string.library_sorting) { LibrarySortingOptions(library) }
             }
+            SettingsPage.Dictionary -> DictionarySettingsPage()
             SettingsPage.Backup -> SettingsLanding(null, onOpenPage, updates.installedVersion)
             SettingsPage.Storage -> StorageSettings(importing, onImportBook)
             SettingsPage.Updates -> UpdateSettingsPage(updates)
@@ -214,8 +219,24 @@ private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPa
         SettingsEntry(SettingsPage.Backup.title, SettingsPage.Backup.summary, SettingsPage.Backup.icon),
     ), selectedPage)
     SettingsPageGroup(R.string.settings_general_group, listOf(
-        SettingsPage.Updates.entry(onOpenPage), SettingsPage.About.entry(onOpenPage),
+        SettingsPage.Dictionary.entry(onOpenPage), SettingsPage.Updates.entry(onOpenPage), SettingsPage.About.entry(onOpenPage),
     ), selectedPage)
+}
+
+@Composable
+private fun DictionarySettingsPage() {
+    val context = LocalContext.current
+    val app = context.applicationContext as EBookReaderApplication
+    val automatic by app.dictionarySettings.automatic.collectAsStateWithLifecycle()
+    SettingsPageGroup(R.string.dictionary_title, listOf(
+        SettingsEntry(R.string.dictionary_automatic, R.string.dictionary_automatic_summary, R.drawable.ic_search,
+            checked = automatic ?: true, action = automatic?.let { enabled ->
+                { app.scope.launch {
+                    try { app.dictionarySettings.setAutomatic(!enabled) }
+                    catch (_: IOException) { Toast.makeText(context, R.string.reader_preference_save_error, Toast.LENGTH_SHORT).show() }
+                } }
+            }),
+    ))
 }
 
 @Composable
@@ -400,11 +421,13 @@ private fun OpenSourceLicenses() {
     SettingsGroup(R.string.settings_dictionary_sources) {
         LicenseRow(
             License(
-                stringResource(R.string.dictionary_wordnet), "WordNet License",
-                WORDNET_LICENSE_ASSET,
+                stringResource(R.string.dictionary_wordnet), "CC BY 4.0",
+                OEWN_LICENSE_ASSET,
             ),
             onSelect,
         )
+        SettingsDivider()
+        LicenseRow(License("Princeton WordNet", "WordNet License", WORDNET_LICENSE_ASSET), onSelect)
         SettingsDivider()
         LicenseRow(
             License(stringResource(R.string.dictionary_online_provider), "Wiktionary · CC BY-SA", "https://dictionaryapi.dev/"),

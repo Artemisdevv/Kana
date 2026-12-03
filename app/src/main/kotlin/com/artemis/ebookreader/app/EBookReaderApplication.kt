@@ -8,6 +8,7 @@ import com.artemis.ebookreader.data.library.LibraryDatabase
 import com.artemis.ebookreader.data.library.LibraryDatabaseName
 import com.artemis.ebookreader.data.library.LibraryRepository
 import com.artemis.ebookreader.data.preferences.ApplicationThemeSettings
+import com.artemis.ebookreader.data.preferences.DictionarySettings
 import com.artemis.ebookreader.data.preferences.LibraryLayoutSettings
 import com.artemis.ebookreader.data.preferences.ReaderAppearanceSettings
 import com.artemis.ebookreader.data.preferences.UpdateSettings
@@ -30,6 +31,7 @@ internal class EBookReaderApplication : Application() {
     val appAppearance by lazy { ApplicationThemeSettings(readerAppearanceStore, scope) }
     val libraryLayout by lazy { LibraryLayoutSettings(readerAppearanceStore, scope) }
     val offlineDictionary by lazy { OfflineDictionary(this) }
+    val dictionarySettings by lazy { DictionarySettings(readerAppearanceStore, scope) }
     val updates by lazy {
         val packages = AndroidUpdatePackageInfo(this)
         val http = GithubUpdateHttp()

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,10 +51,17 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.dictionary.DictionaryCredit
+import com.artemis.ebookreader.data.dictionary.DictionaryQuery
 import com.artemis.ebookreader.data.dictionary.DictionaryResult
 import com.artemis.ebookreader.data.dictionary.OfflineDictionary
 import com.artemis.ebookreader.data.dictionary.OnlineDictionary
 import com.artemis.ebookreader.data.dictionary.dictionaryQuery
+import com.artemis.ebookreader.data.dictionary.suppressDuplicateOnlineSenses
+import com.artemis.ebookreader.data.dictionary.loadOnlineDefinition
+import com.artemis.ebookreader.data.preferences.DictionarySettings
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.launch
 
 private const val COLLAPSED_DEFINITION_COUNT = 3
@@ -65,11 +73,16 @@ private data class DefinitionGroup(val online: Boolean, val entryIndex: Int, val
 internal fun ReaderDictionarySheet(
     selection: String,
     dictionary: OfflineDictionary,
+    settings: DictionarySettings,
     fullscreen: Boolean,
     dark: Boolean,
+    onlineLookup: suspend (DictionaryQuery) -> DictionaryResult = OnlineDictionary::lookup,
+    networkAvailable: (() -> Boolean)? = null,
     onDismiss: () -> Unit,
 ) {
     val query = remember(selection) { dictionaryQuery(selection) }
+    val automatic by settings.automatic.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var offline by remember(query) { mutableStateOf<DictionaryResult?>(null) }
     var online by remember(query) { mutableStateOf<DictionaryResult?>(null) }
     var onlineRequest by remember(query) { mutableIntStateOf(0) }
@@ -84,8 +97,17 @@ internal fun ReaderDictionarySheet(
     LaunchedEffect(query) {
         if (query != null) offline = dictionary.lookup(query)
     }
-    LaunchedEffect(query, onlineRequest) {
-        if (query != null && onlineRequest > 0) online = OnlineDictionary.lookup(query)
+    LaunchedEffect(query, onlineRequest, automatic) {
+        online = null
+        if (query != null) {
+            online = loadOnlineDefinition(query, automatic, onlineRequest > 0, connected = {
+                networkAvailable?.invoke() ?: run {
+                    val connectivity = context.getSystemService(ConnectivityManager::class.java)
+                    val capabilities = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+                    capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                }
+            }, provider = onlineLookup)
+        }
     }
 
     ModalBottomSheet(
@@ -136,30 +158,33 @@ internal fun ReaderDictionarySheet(
                     item { DictionaryNote(stringResource(R.string.dictionary_select_word)) }
                 } else {
                     val headingWord = resolvedWord ?: query.key
+                    item { Text(stringResource(R.string.dictionary_offline_source), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
                     dictionaryResults(
                         offline, headingWord, online = false,
                         expandedGroups = expandedGroups, toggleGroup = toggleGroup,
                     )
                     item { HorizontalDivider() }
-                    if (onlineRequest == 0) {
+                    if (automatic != true && onlineRequest == 0) {
                         item {
                             Column {
                                 TextButton(onClick = { onlineRequest++ }) {
                                     Text(stringResource(R.string.dictionary_search_online))
                                 }
+                                if (automatic == false) DictionaryNote(stringResource(R.string.dictionary_online_disabled))
                                 DictionaryNote(stringResource(R.string.dictionary_online_privacy))
                             }
                         }
                     } else {
                         item {
                             Text(
-                                stringResource(R.string.dictionary_online),
+                                stringResource(R.string.dictionary_online_source),
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.semantics { heading() },
                             )
                         }
+                        item { DictionaryNote(stringResource(R.string.dictionary_online_privacy)) }
                         dictionaryResults(
-                            online, headingWord, online = true,
+                            suppressDuplicateOnlineSenses(offline, online), headingWord, online = true,
                             expandedGroups = expandedGroups, toggleGroup = toggleGroup,
                         )
                         if (online == DictionaryResult.Unavailable || online == DictionaryResult.RateLimited) {
@@ -173,7 +198,7 @@ internal fun ReaderDictionarySheet(
                     }
                     item {
                         DictionaryFooter(
-                            onlineRequested = onlineRequest > 0,
+                            onlineRequested = automatic == true || onlineRequest > 0,
                             credits = (online as? DictionaryResult.Found)?.entries.orEmpty()
                                 .flatMap { it.credits }.distinct(),
                         )
@@ -200,6 +225,21 @@ private fun LazyListScope.dictionaryResults(
             DictionaryNote(stringResource(if (online) R.string.dictionary_online_unavailable else R.string.dictionary_offline_unavailable))
         }
         DictionaryResult.RateLimited -> item { DictionaryNote(stringResource(R.string.dictionary_online_rate_limited)) }
+        DictionaryResult.DuplicatesOnly -> item { DictionaryNote(stringResource(R.string.dictionary_online_duplicates)) }
+        is DictionaryResult.Contraction -> {
+            item { DictionaryNote(stringResource(R.string.dictionary_contraction_expansions)) }
+            items(result.expansions.size) { index ->
+                Text(result.expansions[index], style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        is DictionaryResult.Components -> {
+            item { DictionaryNote(stringResource(R.string.dictionary_components_note)) }
+            if (result.likeSuffix) item { DictionaryNote(stringResource(R.string.dictionary_like_suffix)) }
+            dictionaryResults(
+                DictionaryResult.Found(result.entries), headingWord, online,
+                expandedGroups, toggleGroup,
+            )
+        }
         is DictionaryResult.Found -> for ((entryIndex, entry) in result.entries.withIndex()) {
             val showWord = entry.word != headingWord || result.entries.any { it.word != entry.word }
             if (showWord || entry.phonetics.isNotEmpty()) {
