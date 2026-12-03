@@ -9,6 +9,9 @@
     <string name="dictionary_show_less">Show less</string>
     <string name="dictionary_offline_missing">No offline definition found. Try looking up a single word or request online definitions.</string>
     <string name="dictionary_offline_unavailable">The offline dictionary could not be opened.</string>
+    <string name="dictionary_contraction_expansions">Possible expansions (depending on context)</string>
+    <string name="dictionary_components_note">Word parts — these do not define the complete selection.</string>
+    <string name="dictionary_like_suffix">The suffix “-like” can mean “resembling.”</string>
     <string name="dictionary_search_online">Search online</string>
     <string name="dictionary_online">Online definitions</string>
     <string name="dictionary_online_provider">Free Dictionary API</string>
