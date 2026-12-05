@@ -38,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.ShelfBook
@@ -45,6 +46,8 @@ import com.artemis.ebookreader.publication.BookProblem
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal val BookRowCoverHeight = 72.dp
 
 @Composable
 internal fun BookRow(
@@ -56,6 +59,7 @@ internal fun BookRow(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean? = null,
+    coverMotion: BookCoverMotion? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val selectionShape = MaterialTheme.shapes.medium
@@ -67,7 +71,7 @@ internal fun BookRow(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BookCover(cover, book.available, Modifier.size(width = 52.dp, height = 72.dp))
+        BookCover(cover, book.available, Modifier.size(width = 52.dp, height = BookRowCoverHeight), coverMotion)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 name,
@@ -131,7 +135,13 @@ internal fun forgetBookCover(cover: File) {
 }
 
 @Composable
-internal fun BookCover(cover: File, available: Boolean, modifier: Modifier) {
+internal fun BookCover(
+    cover: File,
+    available: Boolean,
+    modifier: Modifier = Modifier,
+    motion: BookCoverMotion? = null,
+    fitWithin: DpSize = DpSize.Unspecified,
+) {
     val path = cover.path
     var coverImage by remember(path, available) { mutableStateOf(coverCache.get(path)) }
     LaunchedEffect(path, available) {
@@ -141,8 +151,14 @@ internal fun BookCover(cover: File, available: Boolean, modifier: Modifier) {
             }
         }
     }
+    val sizedModifier = if (fitWithin == DpSize.Unspecified) modifier else {
+        val aspectRatio = coverImage?.let { it.width.toFloat() / it.height } ?: (2f / 3f)
+        val width = minOf(fitWithin.width, fitWithin.height * aspectRatio)
+        modifier.size(width, width / aspectRatio)
+    }
+    val coverModifier = motion?.applyTo(sizedModifier, hasImage = coverImage != null) ?: sizedModifier
     Box(
-        modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.secondaryContainer),
+        coverModifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
     ) {
         Crossfade(coverImage, animationSpec = Motion.standard(Motion.Panel), label = "Book cover") { image ->

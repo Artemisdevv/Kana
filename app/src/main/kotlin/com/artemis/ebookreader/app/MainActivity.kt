@@ -28,7 +28,7 @@ import com.artemis.ebookreader.R
 import com.artemis.ebookreader.feature.library.LibraryViewModel
 import com.artemis.ebookreader.feature.reader.ReaderActivity
 import com.artemis.ebookreader.feature.settings.InstallOutcome
-import com.artemis.ebookreader.feature.settings.FullScreenUpdate
+import com.artemis.ebookreader.feature.settings.UpdatePresentation
 import com.artemis.ebookreader.ui.theme.EBookReaderTheme
 import com.artemis.ebookreader.ui.theme.appColorScheme
 import kotlinx.coroutines.launch
@@ -74,14 +74,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
             EBookReaderTheme(colorScheme = colors) {
-                ReaderShell(library, app.readerAppearance, app.appAppearance, app.updates) { bookId ->
-                    val legacyTransition = if (Build.VERSION.SDK_INT < 34) {
-                        ActivityOptions.makeCustomAnimation(this, R.anim.reader_fade_in, R.anim.reader_hold).toBundle()
-                    } else null
-                    startActivity(ReaderActivity.intent(this, bookId), legacyTransition)
-                }
-                if (activityState == Lifecycle.State.RESUMED) {
-                    FullScreenUpdate(app.updates, ::requestUpdateInstall, ::openInstallPermission)
+                UpdatePresentation(
+                    app.updates, activityState == Lifecycle.State.RESUMED,
+                    ::requestUpdateInstall, ::openInstallPermission,
+                ) { onShowUpdate ->
+                    ReaderShell(library, app.readerAppearance, app.appAppearance, app.updates, onShowUpdate) { bookId ->
+                        val legacyTransition = if (Build.VERSION.SDK_INT < 34) {
+                            ActivityOptions.makeCustomAnimation(this, R.anim.reader_fade_in, R.anim.reader_hold).toBundle()
+                        } else null
+                        startActivity(ReaderActivity.intent(this, bookId), legacyTransition)
+                    }
                 }
             }
         }

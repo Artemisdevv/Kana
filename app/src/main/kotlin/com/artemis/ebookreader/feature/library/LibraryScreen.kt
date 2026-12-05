@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -62,12 +63,16 @@ import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.LibraryViewMode
 import com.artemis.ebookreader.ui.BookCover
+import com.artemis.ebookreader.ui.BookCoverMotion
 import com.artemis.ebookreader.ui.BookRow
+import com.artemis.ebookreader.ui.BookRowCoverHeight
 import com.artemis.ebookreader.ui.BookSelectionMark
 import com.artemis.ebookreader.ui.libraryBookGesture
 import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.transitionInput
+
+private const val GridCoverRatio = 2f / 3f
 
 @Composable
 internal fun LibraryScreen(
@@ -78,12 +83,17 @@ internal fun LibraryScreen(
     searchQuery: String? = null,
     header: @Composable (String?, LibrarySelection?, Set<String>) -> Unit = { _, _, _ -> },
     onBookAction: (ShelfBook, LibraryBookAction) -> Unit = { _, _ -> },
+    active: Boolean = true,
+    reveals: LibraryScrollReveal = remember { LibraryScrollReveal() },
+    coverMotion: ((String, LibraryViewMode, () -> Boolean) -> BookCoverMotion)? = null,
     onOpen: (String) -> Unit,
 ) {
     val books by library.sortedBooks.collectAsStateWithLifecycle()
     val selection by library.selection.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
+    val excludedBottom = with(LocalDensity.current) { bottomPadding.roundToPx() }
+    val rowCoverHeight = with(LocalDensity.current) { BookRowCoverHeight.roundToPx() }
     var lastMode by rememberSaveable { mutableStateOf(layout.mode) }
     LaunchedEffect(layout.mode) {
         if (layout.mode != lastMode) {
@@ -126,11 +136,17 @@ internal fun LibraryScreen(
                         transitionSpec = { Motion.fadeThrough().using(null) },
                         label = "Library layout",
                     ) { mode ->
+                        val grid = mode == LibraryViewMode.Grid
+                        val hideUntilVisible = trackLibraryViewport(
+                            reveals, filteredBooks, active && mode == layout.mode,
+                            gridState.takeIf { grid }, listState.takeUnless { grid }, layout.columns, wide,
+                            bottomPadding,
+                        )
                         Box(
                             Modifier.fillMaxSize().transitionInput(mode == layout.mode),
                             contentAlignment = Alignment.TopCenter,
                         ) {
-                            if (mode == LibraryViewMode.Grid) {
+                            if (grid) {
                                 val spacing = if (layout.columns < 5) 10.dp else 6.dp
                                 LazyVerticalGrid(
                                     columns = if (wide) GridCells.Adaptive(124.dp) else GridCells.Fixed(layout.columns),
@@ -143,6 +159,7 @@ internal fun LibraryScreen(
                                     items(filteredBooks, key = { it.shelf.book.bookId }) { item ->
                                         val entry = item.shelf
                                         val book = entry.book
+                                        val id = book.bookId
                                         val selected = visibleSelection?.ids?.contains(book.bookId)
                                         val open = {
                                             if (selected == null) onOpen(book.bookId)
@@ -150,7 +167,8 @@ internal fun LibraryScreen(
                                         }
                                         BookActionAnchor(
                                             entry, onBookAction,
-                                            Modifier.animateItem(Motion.standard(Motion.Panel), Motion.placement(), Motion.standard(Motion.Panel)),
+                                            Modifier.animateItem(Motion.standard(Motion.Panel), Motion.placement(), Motion.standard(Motion.Panel))
+                                                .then(reveals.modifier(id, hideUntilVisible)),
                                             selectionMode = selected != null,
                                         ) { onLongClick ->
                                             val outline = if (selected == true) {
@@ -164,7 +182,15 @@ internal fun LibraryScreen(
                                                 BookCover(
                                                     library.cover(book.assetSha256),
                                                     entry.available,
-                                                    Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+                                                    Modifier.fillMaxWidth().aspectRatio(GridCoverRatio),
+                                                    coverMotion?.invoke(id, mode) {
+                                                        val viewport = gridState.layoutInfo
+                                                        viewport.visibleItemsInfo.any {
+                                                            it.key == id &&
+                                                                it.offset.y < viewport.viewportEndOffset - excludedBottom &&
+                                                                it.offset.y + it.size.width / GridCoverRatio > viewport.viewportStartOffset
+                                                        }
+                                                    },
                                                 )
                                                 Box(Modifier.fillMaxWidth()) {
                                                     Text(
@@ -194,12 +220,13 @@ internal fun LibraryScreen(
                                 ) {
                                     items(filteredBooks, key = { it.shelf.book.bookId }) { item ->
                                         val book = item.shelf
+                                        val id = book.book.bookId
                                         val selected = visibleSelection?.ids?.contains(book.book.bookId)
                                         BookActionAnchor(
                                             book, onBookAction,
                                             modifier = Modifier.animateItem(
                                                 Motion.standard(Motion.Panel), Motion.placement(), Motion.standard(Motion.Panel),
-                                            ),
+                                            ).then(reveals.modifier(id, hideUntilVisible)),
                                             selectionMode = selected != null,
                                         ) { onLongClick ->
                                             BookRow(
@@ -213,6 +240,14 @@ internal fun LibraryScreen(
                                                 },
                                                 onLongClick = onLongClick,
                                                 selected = selected,
+                                                coverMotion = coverMotion?.invoke(id, mode) {
+                                                    val viewport = listState.layoutInfo
+                                                    viewport.visibleItemsInfo.any {
+                                                        val coverTop = it.offset + (it.size - rowCoverHeight) / 2
+                                                        it.key == id && coverTop < viewport.viewportEndOffset - excludedBottom &&
+                                                            coverTop + rowCoverHeight > viewport.viewportStartOffset
+                                                    }
+                                                },
                                             )
                                         }
                                     }

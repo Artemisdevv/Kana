@@ -7,7 +7,7 @@
     <style name="Theme.EBookReader.Reader" parent="Theme.EBookReader">
         <item name="android:windowDisablePreview">true</item>
     </style>
-    <integer name="reader_transition_duration">220</integer>
+    <integer name="reader_transition_duration">180</integer>
     <integer name="chapter_dialog_enter_duration">180</integer>
     <integer name="chapter_dialog_exit_duration">120</integer>
     <style name="Animation.EBookReader.ChapterDialog" parent="">

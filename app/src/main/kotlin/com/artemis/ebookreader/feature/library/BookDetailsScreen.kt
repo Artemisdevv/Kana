@@ -5,12 +5,11 @@ import android.text.format.Formatter
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -25,16 +24,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
+import com.artemis.ebookreader.data.library.ShelfBook
 import com.artemis.ebookreader.data.library.displayName
 import com.artemis.ebookreader.data.storage.currentFilename
 import com.artemis.ebookreader.feature.settings.SettingsColumn
 import com.artemis.ebookreader.feature.settings.SettingsGroup
 import com.artemis.ebookreader.ui.BookCover
+import com.artemis.ebookreader.ui.BookCoverMotion
 import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.readingPercentage
 import java.util.Date
@@ -42,18 +46,24 @@ import java.util.Locale
 import kotlinx.coroutines.flow.map
 
 @Composable
-internal fun BookDetailsScreen(bookId: String, library: LibraryViewModel, bottomPadding: Dp, onOpen: (String) -> Unit) {
+internal fun BookDetailsScreen(
+    bookId: String,
+    library: LibraryViewModel,
+    bottomPadding: Dp,
+    onOpen: (String) -> Unit,
+    preview: ShelfBook?,
+    coverMotion: BookCoverMotion?,
+) {
     val details by remember(bookId, library) { library.details(bookId).map { Result.success(it) } }
         .collectAsStateWithLifecycle(initialValue = null)
     val organization by library.organization.collectAsStateWithLifecycle()
-    val loaded = details ?: return
-    val entry = loaded.getOrNull()
-    if (entry == null) {
+    val entry = details?.getOrNull()
+    if (details != null && entry == null) {
         EmptyScreen(R.drawable.ic_book, R.string.library_details_unavailable, R.string.library_details_unavailable_body)
         return
     }
     val nameMode = organization?.displayName ?: return
-    val shelf = entry.shelf
+    val shelf = entry?.shelf ?: preview ?: return
     val book = shelf.book
     val name = book.displayName(nameMode) ?: stringResource(R.string.untitled_book)
     val filename = currentFilename(book.sourceName, shelf.format)
@@ -73,27 +83,72 @@ internal fun BookDetailsScreen(bookId: String, library: LibraryViewModel, bottom
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         SettingsColumn(bottomPadding, Modifier.widthIn(max = 720.dp)) {
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Row(
+                Column(
                     Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    BookCover(library.cover(book.assetSha256), shelf.available, Modifier.size(width = 92.dp, height = 138.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Text(book.authorLine.ifBlank { stringResource(R.string.unknown_author) }, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            listOfNotNull(format, language).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        BookCover(
+                            library.cover(book.assetSha256),
+                            shelf.available,
+                            motion = coverMotion,
+                            fitWithin = DpSize(minOf(maxWidth * 0.55f, 260.dp), 380.dp),
                         )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            name,
+                            modifier = Modifier.fillMaxWidth().semantics { heading() },
+                            style = MaterialTheme.typography.headlineSmall,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            book.authorLine.ifBlank { stringResource(R.string.unknown_author) },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (filename != null) {
+                            Text(
+                                filename,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    Text(
+                        listOfNotNull(format, language).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         if (progress != null) {
                             LinearProgressIndicator(progress = { progress.toFloat() }, modifier = Modifier.fillMaxWidth())
                         }
-                        Text(percentage, style = MaterialTheme.typography.bodySmall)
-                        if (!shelf.available) Text(stringResource(R.string.file_missing_label), color = MaterialTheme.colorScheme.error)
-                        Button(onClick = { onOpen(bookId) }, enabled = shelf.available) {
-                            Text(stringResource(if (shelf.lastReadAt == null) R.string.library_start_reading else R.string.continue_book))
-                        }
+                        Text(percentage, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    }
+                    if (!shelf.available) {
+                        Text(
+                            stringResource(R.string.file_missing_label),
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Button(onClick = { onOpen(bookId) }, enabled = shelf.available) {
+                        Text(
+                            stringResource(if (shelf.lastReadAt == null) R.string.library_start_reading else R.string.continue_book),
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }
@@ -115,7 +170,7 @@ internal fun BookDetailsScreen(bookId: String, library: LibraryViewModel, bottom
                 }
             }
             SettingsGroup(R.string.library_reading_information) {
-                entry.chapter?.let { DetailValue(R.string.library_current_chapter, it) }
+                entry?.chapter?.let { DetailValue(R.string.library_current_chapter, it) }
                 DetailValue(R.string.library_reading_progress, percentage)
                 val lastRead = shelf.lastReadAt?.let {
                     val date = Date(it)
@@ -126,7 +181,9 @@ internal fun BookDetailsScreen(bookId: String, library: LibraryViewModel, bottom
                     )
                 } ?: stringResource(R.string.library_never_read)
                 DetailValue(R.string.library_sort_last_read, lastRead)
-                DetailValue(R.string.library_details_bookmarks, java.text.NumberFormat.getIntegerInstance(locale).format(entry.bookmarkCount))
+                if (entry != null) {
+                    DetailValue(R.string.library_details_bookmarks, java.text.NumberFormat.getIntegerInstance(locale).format(entry.bookmarkCount))
+                }
             }
         }
     }

@@ -4,12 +4,12 @@ import android.app.Activity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,8 +39,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -74,10 +72,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import com.artemis.ebookreader.R
+import com.artemis.ebookreader.data.library.ShelfBook
+import com.artemis.ebookreader.data.preferences.LibraryViewMode
 import com.artemis.ebookreader.data.preferences.ReaderAppearanceSettings
 import com.artemis.ebookreader.data.preferences.ApplicationThemeSettings
 import com.artemis.ebookreader.feature.history.HistoryScreen
@@ -92,12 +93,15 @@ import com.artemis.ebookreader.feature.library.LibrarySelectionToolbar
 import com.artemis.ebookreader.feature.library.createExportDocument
 import com.artemis.ebookreader.feature.library.LibraryScreen
 import com.artemis.ebookreader.feature.library.LibrarySearchBar
+import com.artemis.ebookreader.feature.library.LibraryScrollReveal
 import com.artemis.ebookreader.feature.library.LibrarySortButton
 import com.artemis.ebookreader.feature.library.LibraryViewModel
 import com.artemis.ebookreader.feature.settings.SettingsScreen
 import com.artemis.ebookreader.feature.settings.UpdateController
 import com.artemis.ebookreader.feature.settings.SettingsPage
 import com.artemis.ebookreader.feature.settings.SettingsSplitPane
+import com.artemis.ebookreader.ui.AnimatedNavigationIcon
+import com.artemis.ebookreader.ui.BookCoverMotion
 import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.transitionInput
@@ -106,18 +110,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class PrimaryDestination(
-    @param:StringRes @get:StringRes val title: Int,
-    @param:DrawableRes @get:DrawableRes val icon: Int,
-) {
-    Home(R.string.home, R.drawable.ic_home),
-    Library(R.string.library, R.drawable.ic_book),
-    History(R.string.history, R.drawable.ic_history),
-    Settings(R.string.settings, R.drawable.ic_settings),
-}
-
 private val RailWidth = 80.dp
 private val RailMargin = 12.dp
+private data class LibraryCoverKey(val bookId: String, val mode: LibraryViewMode)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3AdaptiveApi::class)
 @Composable
@@ -126,6 +121,7 @@ internal fun ReaderShell(
     readerAppearance: ReaderAppearanceSettings,
     appAppearance: ApplicationThemeSettings,
     updates: UpdateController,
+    onShowUpdate: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
     var selectedDestination by rememberSaveable { mutableStateOf(PrimaryDestination.Home) }
@@ -150,6 +146,8 @@ internal fun ReaderShell(
     }
     var showLibraryLayout by rememberSaveable { mutableStateOf(false) }
     var detailsBookId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailsSourceMode by rememberSaveable { mutableStateOf<LibraryViewMode?>(null) }
+    var detailsPreview by remember { mutableStateOf<ShelfBook?>(null) }
     val detailsMotion = remember { SeekableTransitionState(detailsBookId) }
     val detailsTransition = rememberTransition(detailsMotion, label = "Book details navigation")
     LaunchedEffect(detailsBookId) { detailsMotion.animateTo(detailsBookId) }
@@ -157,6 +155,7 @@ internal fun ReaderShell(
     var bookDialogAction by rememberSaveable { mutableStateOf<LibraryBookAction?>(null) }
     var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
     val libraryLayout by library.layout.collectAsStateWithLifecycle()
+    val libraryReveals = remember { LibraryScrollReveal() }
     val screenState = rememberSaveableStateHolder()
     val importing by library.importing.collectAsStateWithLifecycle()
     val message by library.message.collectAsStateWithLifecycle()
@@ -171,6 +170,7 @@ internal fun ReaderShell(
             dismissLibrarySearchInput()
         }
         if (selectedDestination == PrimaryDestination.Library && destination != PrimaryDestination.Library) {
+            libraryReveals.settle()
             detailsBookId = null
             library.clearSelection()
         }
@@ -329,7 +329,9 @@ internal fun ReaderShell(
     val railSpace = RailWidth + RailMargin * 2
     val safeInsets = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
+    val leftToRight = layoutDirection == LayoutDirection.Ltr
     val density = LocalDensity.current
+    val maxSharedAxisOffset = with(density) { 96.dp.roundToPx() }
     val safeHorizontal = with(density) {
         (safeInsets.getLeft(this, layoutDirection) + safeInsets.getRight(this, layoutDirection)).toDp()
     }
@@ -345,27 +347,7 @@ internal fun ReaderShell(
             },
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                if (!wide) NavigationBar(
-                    modifier = Modifier
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                        .shadow(3.dp, CircleShape),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 0.dp,
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                ) {
-                    PrimaryDestination.entries.forEach { destination ->
-                        NavigationBarItem(
-                            selected = destination == selectedDestination,
-                            onClick = { selectDestination(destination) },
-                            icon = {
-                                Icon(painterResource(destination.icon), contentDescription = null)
-                            },
-                            label = { Text(stringResource(destination.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                    }
-                }
+                if (!wide) PrimaryNavigationBar(selectedDestination, selectDestination)
             },
         ) { contentPadding ->
             val framePadding = PaddingValues(
@@ -384,7 +366,9 @@ internal fun ReaderShell(
                 AnimatedContent(
                     targetState = selectedDestination,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
-                    transitionSpec = { Motion.push(forward = targetState.ordinal > initialState.ordinal).using(null) },
+                    transitionSpec = {
+                        Motion.depthSlide((targetState.ordinal > initialState.ordinal) == leftToRight).using(null)
+                    },
                     label = "Main navigation",
                 ) { destination ->
                     Column(
@@ -404,6 +388,7 @@ internal fun ReaderShell(
                                         scope = scope,
                                         bottomPadding = bottomPadding,
                                         onOpenPage = { settingsPage = it },
+                                        onShowUpdate = onShowUpdate,
                                         importing = importing,
                                         onImportBook = { picker.launch(arrayOf("*/*")) },
                                         selectedPage = selection,
@@ -415,7 +400,8 @@ internal fun ReaderShell(
                                 pageTransition.AnimatedContent(
                                     modifier = Modifier.fillMaxSize().clipToBounds(),
                                     transitionSpec = {
-                                        Motion.push(forward = targetState != null && targetState != initialState?.parent).using(null)
+                                        val forward = targetState != null && targetState != initialState?.parent
+                                        Motion.sharedAxis(forward == leftToRight, maxSharedAxisOffset).using(null)
                                     },
                                 ) { page ->
                                     val active = destination == selectedDestination && page == settingsPage
@@ -459,89 +445,111 @@ internal fun ReaderShell(
                                 screenState.SaveableStateProvider(destination.name) {
                                     when (destination) {
                                         PrimaryDestination.Home -> HomeScreen(library, bottomPadding, wide, onOpen)
-                                        PrimaryDestination.Library -> detailsTransition.AnimatedContent(
-                                            modifier = Modifier.fillMaxSize().clipToBounds(),
-                                            transitionSpec = { Motion.push(forward = targetState != null).using(null) },
-                                        ) { bookId ->
-                                            val active = destination == selectedDestination && bookId == detailsBookId
-                                            Column(
-                                                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                                                    .transitionInput(active),
-                                            ) {
-                                                if (bookId == null) {
-                                                    screenState.SaveableStateProvider("library-books") {
-                                                        LibraryScreen(
-                                                            library = library,
-                                                            layout = libraryLayout,
-                                                            bottomPadding = bottomPadding,
-                                                            wide = wide,
-                                                            searchQuery = librarySearch,
-                                                            header = { count, selection, selectableIds ->
-                                                                if (selection == null) {
-                                                                    screenHeader(destination, null, count)
-                                                                } else {
-                                                                    LibrarySelectionToolbar(library, selection, selectableIds, librarySearch) {
-                                                                        if (library.requestBulkExport(selection, librarySearch)) {
-                                                                            dismissLibrarySearchInput()
-                                                                            if (runCatching { exportDirectoryPicker.launch(null) }.isFailure) {
-                                                                                library.exportDirectoryPicked(null, librarySearch, defaultExportName)
-                                                                                library.reportMessage(R.string.library_export_failed)
+                                        PrimaryDestination.Library -> SharedTransitionLayout(Modifier.fillMaxSize()) {
+                                            val sharedScope = this
+                                            detailsTransition.AnimatedContent(
+                                                modifier = Modifier.fillMaxSize().clipToBounds(),
+                                                transitionSpec = {
+                                                    Motion.sharedAxis(
+                                                        (targetState != null) == leftToRight, maxSharedAxisOffset, Motion.BookDetails,
+                                                    ).using(null)
+                                                },
+                                            ) { bookId ->
+                                                val visibility = this
+                                                val active = destination == selectedDestination && bookId == detailsBookId
+                                                Column(
+                                                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                                                        .transitionInput(active),
+                                                ) {
+                                                    if (bookId == null) {
+                                                        screenState.SaveableStateProvider("library-books") {
+                                                            LibraryScreen(
+                                                                library = library,
+                                                                layout = libraryLayout,
+                                                                bottomPadding = bottomPadding,
+                                                                wide = wide,
+                                                                searchQuery = librarySearch,
+                                                                active = active,
+                                                                reveals = libraryReveals,
+                                                                coverMotion = { id, mode, inViewport ->
+                                                                    BookCoverMotion(sharedScope, visibility, LibraryCoverKey(id, mode), inViewport)
+                                                                },
+                                                                header = { count, selection, selectableIds ->
+                                                                    if (selection == null) {
+                                                                        screenHeader(destination, null, count)
+                                                                    } else {
+                                                                        LibrarySelectionToolbar(library, selection, selectableIds, librarySearch) {
+                                                                            if (library.requestBulkExport(selection, librarySearch)) {
+                                                                                dismissLibrarySearchInput()
+                                                                                if (runCatching { exportDirectoryPicker.launch(null) }.isFailure) {
+                                                                                    library.exportDirectoryPicked(null, librarySearch, defaultExportName)
+                                                                                    library.reportMessage(R.string.library_export_failed)
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
-                                                                }
-                                                                LibrarySearchBar(
-                                                                    query = librarySearch,
-                                                                    requestFocus = requestLibrarySearchFocus && active,
-                                                                    onFocusHandled = { requestLibrarySearchFocus = false },
-                                                                    onQueryChange = { if (librarySearch != null) librarySearch = it },
-                                                                )
-                                                                LibraryBulkStatus(library)
-                                                            },
-                                                            onBookAction = { entry, action ->
-                                                                val id = entry.book.bookId
-                                                                when (action) {
-                                                                    LibraryBookAction.Select -> library.startSelection(id)
-                                                                    LibraryBookAction.Details -> {
-                                                                        if (librarySearch != null) dismissLibrarySearchInput()
-                                                                        detailsBookId = id
-                                                                    }
-                                                                    LibraryBookAction.Export -> if (pendingExport == null) {
-                                                                        val request = entry.createExportDocument(defaultExportName)
-                                                                        if (request == null) {
-                                                                            library.reportMessage(R.string.book_unsupported)
-                                                                        } else {
-                                                                            pendingExport = id
-                                                                            if (runCatching { exporter.launch(request) }.isFailure) {
-                                                                                pendingExport = null
-                                                                                library.reportMessage(R.string.library_export_failed)
+                                                                    LibrarySearchBar(
+                                                                        query = librarySearch,
+                                                                        requestFocus = requestLibrarySearchFocus && active,
+                                                                        onFocusHandled = { requestLibrarySearchFocus = false },
+                                                                        onQueryChange = { if (librarySearch != null) librarySearch = it },
+                                                                    )
+                                                                    LibraryBulkStatus(library)
+                                                                },
+                                                                onBookAction = { entry, action ->
+                                                                    val id = entry.book.bookId
+                                                                    when (action) {
+                                                                        LibraryBookAction.Select -> library.startSelection(id)
+                                                                        LibraryBookAction.Details -> {
+                                                                            if (librarySearch != null) dismissLibrarySearchInput()
+                                                                            libraryReveals.settle()
+                                                                            detailsPreview = entry
+                                                                            detailsSourceMode = libraryLayout.mode
+                                                                            detailsBookId = id
+                                                                        }
+                                                                        LibraryBookAction.Export -> if (pendingExport == null) {
+                                                                            val request = entry.createExportDocument(defaultExportName)
+                                                                            if (request == null) {
+                                                                                library.reportMessage(R.string.book_unsupported)
+                                                                            } else {
+                                                                                pendingExport = id
+                                                                                if (runCatching { exporter.launch(request) }.isFailure) {
+                                                                                    pendingExport = null
+                                                                                    library.reportMessage(R.string.library_export_failed)
+                                                                                }
                                                                             }
                                                                         }
+                                                                        else -> {
+                                                                            bookDialogId = id
+                                                                            bookDialogAction = action
+                                                                        }
                                                                     }
-                                                                    else -> {
-                                                                        bookDialogId = id
-                                                                        bookDialogAction = action
-                                                                    }
+                                                                },
+                                                                onOpen = { id ->
+                                                                    if (librarySearch != null) dismissLibrarySearchInput()
+                                                                    onOpen(id)
+                                                                },
+                                                            )
+                                                        }
+                                                    } else {
+                                                        TopAppBar(
+                                                            windowInsets = WindowInsets(0, 0, 0, 0),
+                                                            title = { Text(stringResource(R.string.library_book_details)) },
+                                                            navigationIcon = {
+                                                                IconButton(onClick = { detailsBookId = null }) {
+                                                                    Icon(painterResource(R.drawable.ic_back), stringResource(R.string.navigate_back))
                                                                 }
-                                                            },
-                                                            onOpen = { id ->
-                                                                if (librarySearch != null) dismissLibrarySearchInput()
-                                                                onOpen(id)
                                                             },
                                                         )
-                                                    }
-                                                } else {
-                                                    TopAppBar(
-                                                        windowInsets = WindowInsets(0, 0, 0, 0),
-                                                        title = { Text(stringResource(R.string.library_book_details)) },
-                                                        navigationIcon = {
-                                                            IconButton(onClick = { detailsBookId = null }) {
-                                                                Icon(painterResource(R.drawable.ic_back), stringResource(R.string.navigate_back))
-                                                            }
-                                                        },
-                                                    )
-                                                    screenState.SaveableStateProvider("book-details-$bookId") {
-                                                        BookDetailsScreen(bookId, library, bottomPadding, onOpen)
+                                                        screenState.SaveableStateProvider("book-details-$bookId") {
+                                                            BookDetailsScreen(
+                                                                bookId, library, bottomPadding, onOpen,
+                                                                preview = detailsPreview?.takeIf { it.book.bookId == bookId },
+                                                                coverMotion = detailsSourceMode?.let { mode ->
+                                                                    BookCoverMotion(sharedScope, visibility, LibraryCoverKey(bookId, mode))
+                                                                },
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -638,10 +646,14 @@ private fun FloatingNavigationRail(
         verticalArrangement = Arrangement.spacedBy(if (short) 0.dp else 4.dp),
     ) {
         PrimaryDestination.entries.forEach { destination ->
+            val interactionSource = remember { MutableInteractionSource() }
             NavigationRailItem(
                 selected = selected == destination,
                 onClick = { onSelect(destination) },
-                icon = { Icon(painterResource(destination.icon), contentDescription = null) },
+                interactionSource = interactionSource,
+                icon = {
+                    AnimatedNavigationIcon(destination.icon, selected == destination, interactionSource)
+                },
                 label = { Text(stringResource(destination.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
         }
