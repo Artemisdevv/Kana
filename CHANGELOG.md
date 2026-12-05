@@ -1,5 +1,11 @@
 # Kana changelog
 
+## v1.2.2
+
+- Fixed a crash when opening the software updater or when an automatic check found a new version.
+- Automatic checks now run in the background once per fresh launch when enabled. Updates wait until you leave the reader, and failed checks stay quiet.
+- Manual checks now fetch fresh release information and share any check already in progress.
+
 ## v1.2.1
 
 ### Improvements
