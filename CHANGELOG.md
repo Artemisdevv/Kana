@@ -1,5 +1,26 @@
 # Kana changelog
 
+## v1.2.1
+
+### Improvements
+- Animated bottom navigation icons with smoother color transitions and touch feedback.
+- Smoother transitions between main screens and Settings pages.
+- Improved library scrolling animations and book-cover transitions.
+- Refined Book Details layout with a larger cover and clearer metadata and reading progress.
+- Improved animations when entering and exiting the reader.
+- Smoother animations for floating reader controls.
+- Refined customization sheet, tab switching and font selection transitions.
+- Smoother software updater transitions.
+- Center tapping during fullscreen reading now reveals both Android status and navigation bars alongside the reader controls.
+- Improved customization sheet performance by reducing unnecessary UI composition overhead.
+
+### Bug Fixes
+- Fixed stuttering when opening the reader customization sheet in fullscreen mode.
+- Fixed the Fullscreen Reading preference not taking effect until the book was reopened. Changes now apply immediately without closing the customization sheet.
+- Fixed a crash when repeatedly toggling fullscreen reading.
+- Improved reading position preservation when switching between fullscreen and windowed reading.
+- Fixed unnecessary invalidation of cached page calculations after app updates that do not affect pagination compatibility.
+
 ## v1.2.0
 
 ### New Features
