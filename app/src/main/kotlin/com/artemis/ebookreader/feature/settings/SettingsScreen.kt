@@ -116,6 +116,7 @@ internal fun SettingsScreen(
     scope: CoroutineScope,
     bottomPadding: Dp,
     onOpenPage: (SettingsPage) -> Unit,
+    onShowUpdate: () -> Unit,
     importing: Boolean,
     onImportBook: () -> Unit,
     selectedPage: SettingsPage? = null,
@@ -146,7 +147,7 @@ internal fun SettingsScreen(
             SettingsPage.Dictionary -> DictionarySettingsPage()
             SettingsPage.Backup -> SettingsLanding(null, onOpenPage, updates.installedVersion, updateIndicator)
             SettingsPage.Storage -> StorageSettings(importing, onImportBook)
-            SettingsPage.Updates -> UpdateSettingsPage(updates)
+            SettingsPage.Updates -> UpdateSettingsPage(updates, onShowUpdate)
             SettingsPage.About -> ApplicationInfo(updates.installedVersion, onOpenPage)
             SettingsPage.Licenses -> OpenSourceLicenses()
             SettingsPage.Reading -> Unit
@@ -280,7 +281,7 @@ private fun SettingsBrand(version: String, @StringRes description: Int? = null) 
 }
 
 @Composable
-private fun UpdateSettingsPage(updates: UpdateController) {
+private fun UpdateSettingsPage(updates: UpdateController, onShowUpdate: () -> Unit) {
     val automatic by updates.automatic.collectAsStateWithLifecycle(initialValue = true)
     val status by updates.status.collectAsStateWithLifecycle()
     SettingsGroup(R.string.update_installed_label) {
@@ -312,7 +313,7 @@ private fun UpdateSettingsPage(updates: UpdateController) {
         }) },
             leadingContent = { Icon(painterResource(R.drawable.ic_settings_updates), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             trailingContent = { Icon(painterResource(R.drawable.ic_settings_chevron), contentDescription = null) },
-            modifier = Modifier.clickable(role = Role.Button, onClick = updates::showCurrent),
+            modifier = Modifier.clickable(role = Role.Button, onClick = onShowUpdate),
             colors = ListItemDefaults.colors(containerColor = Color.Transparent))
     }
     SettingsPageGroup(R.string.settings_update_options, listOf(SettingsEntry(R.string.update_automatic_new, R.string.update_automatic_new_summary, R.drawable.ic_settings_updates,

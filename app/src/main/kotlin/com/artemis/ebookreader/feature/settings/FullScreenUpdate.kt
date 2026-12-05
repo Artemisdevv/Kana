@@ -59,8 +59,8 @@ internal fun FullScreenUpdate(
     updates: UpdateController,
     install: () -> Unit,
     openPermission: () -> Unit,
+    active: Boolean = true,
 ) {
-    val visible by updates.visible.collectAsStateWithLifecycle()
     val status by updates.status.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -69,11 +69,10 @@ internal fun FullScreenUpdate(
             if (!updates.dismiss()) Toast.makeText(context, R.string.update_dismissal_save_error, Toast.LENGTH_LONG).show()
         }
     }
-    if (!visible) return
     val state = status
     var showDownloadExit by remember { mutableStateOf(false) }
     val requestDismiss = { if (state is UpdateStatus.Downloading) showDownloadExit = true else dismiss() }
-    BackHandler { requestDismiss() }
+    BackHandler(enabled = active) { requestDismiss() }
     val title = when (state) {
         UpdateStatus.Idle, UpdateStatus.Checking -> R.string.update_checking
         UpdateStatus.Current -> R.string.update_current
@@ -185,7 +184,7 @@ internal fun FullScreenUpdate(
             Spacer(Modifier.height(8.dp))
         }
     }
-    if (showDownloadExit) AlertDialog(
+    if (active && showDownloadExit) AlertDialog(
         onDismissRequest = { showDownloadExit = false },
         title = { Text(stringResource(R.string.update_downloading)) },
         text = { Text(stringResource(R.string.update_back_download_choice)) },
