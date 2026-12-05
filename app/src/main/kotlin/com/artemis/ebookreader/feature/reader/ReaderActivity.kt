@@ -28,6 +28,7 @@ import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarDuration
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -130,6 +132,8 @@ private data class NoteDraft(val locator: Locator, val chapter: String?, val spi
 internal class ReaderActivity : FragmentActivity() {
     private val app get() = application as EBookReaderApplication
     private var appearance = ReaderAppearance()
+    private var fullscreen by mutableStateOf(appearance.fullscreen)
+    private var fullscreenViewport = fullscreen
     private var presentation = ReaderLayout()
     private var palette by mutableStateOf(ReaderTheme.ClassicLight.resolve(false))
     private val highlightPalette = MutableStateFlow(palette)
@@ -137,9 +141,11 @@ internal class ReaderActivity : FragmentActivity() {
     private var navigator: EpubNavigatorFragment? = null
     private var bookTitle by mutableStateOf("")
     private var chapters by mutableStateOf(emptyList<Link>())
-    private var controlsVisible by mutableStateOf(false)
-    private var topControlsHidden by mutableStateOf(true)
-    private var bottomControlsHidden by mutableStateOf(true)
+    private val topControlsVisibility = MutableTransitionState(false)
+    private val bottomControlsVisibility = MutableTransitionState(false)
+    private val controlsVisible get() = topControlsVisibility.targetState
+    private val controlsHidden get() = !controlsVisible &&
+        topControlsVisibility.isIdle && bottomControlsVisibility.isIdle
     private var dictionarySelection by mutableStateOf<String?>(null)
     private var searchSelection by mutableStateOf<String?>(null)
     private var selectionCaptureJob: Job? = null
@@ -205,7 +211,10 @@ internal class ReaderActivity : FragmentActivity() {
     private val batteryIndicator get() = findViewById<TextView>(R.id.reader_battery_indicator)
     private val footerContainer get() = findViewById<LinearLayout>(R.id.reader_footer)
     private lateinit var readerRoot: ReaderSelectionLayout
+    private lateinit var topControls: ComposeView
+    private lateinit var bottomControls: ComposeView
     private val footerHeight get() = resources.getDimensionPixelSize(R.dimen.reader_footer_height)
+    private var windowedNavigationBarColor = 0
 
     private var batteryLevel: Int? = null
     private var batteryCharging = false
@@ -214,12 +223,13 @@ internal class ReaderActivity : FragmentActivity() {
 
     private val layoutKey: String
         get() = resources.configuration.run {
-            val mode = if (appearance.fullscreen) ":immersive" else ""
+            val mode = if (fullscreenViewport) ":immersive" else ""
             "${screenWidthDp}x${screenHeightDp}:$densityDpi:$fontScale$mode:overlay:padded-footer:$presentation"
         }
 
     private var paginationConfiguration: Configuration? = null
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         supportFragmentManager.fragmentFactory = EpubNavigatorFragment.createDummyFactory()
         super.onCreate(savedInstanceState)
@@ -235,10 +245,13 @@ internal class ReaderActivity : FragmentActivity() {
             supportFragmentManager.commitNow { remove(restored) }
         }
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT in 26..28) windowedNavigationBarColor = window.navigationBarColor
         if (Build.VERSION.SDK_INT >= 29) {
             window.isNavigationBarContrastEnforced = false
         }
         appearance = app.readerAppearance.appearance.value ?: ReaderAppearance()
+        fullscreen = appearance.fullscreen
+        fullscreenViewport = fullscreen
         setContentView(R.layout.activity_reader)
         batteryDrawable = BatteryDrawable.create(ColorUtils.setAlphaComponent(palette.text, 184), resources.displayMetrics.density)
         batteryDrawable.setBackgroundColor(palette.background)
@@ -279,28 +292,10 @@ internal class ReaderActivity : FragmentActivity() {
             },
             true,
         )
-        val topControls = findViewById<ComposeView>(R.id.reader_top_controls)
-        val bottomControls = findViewById<ComposeView>(R.id.reader_bottom_controls)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val physical = Insets.max(
-                insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout()),
-                if (appearance.fullscreen) roundedCornerInsets(insets) else Insets.NONE,
-            )
-            val bars = if (appearance.fullscreen) {
-                insets.getInsets(WindowInsetsCompat.Type.captionBar())
-            } else {
-                insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars())
-            }
-            val padding = Insets.max(physical, bars)
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
-            val controlInsets = Insets.max(
-                insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars()),
-                insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()),
-            )
-            val controlLeft = (controlInsets.left - padding.left).coerceAtLeast(0)
-            val controlRight = (controlInsets.right - padding.right).coerceAtLeast(0)
-            topControls.setPadding(controlLeft, (controlInsets.top - padding.top).coerceAtLeast(0), controlRight, 0)
-            bottomControls.setPadding(controlLeft, 0, controlRight, maxOf(footerHeight, controlInsets.bottom - padding.bottom))
+        topControls = findViewById(R.id.reader_top_controls)
+        bottomControls = findViewById(R.id.reader_bottom_controls)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            applyReaderInsets(insets)
             WindowInsetsCompat.CONSUMED
         }
         applyPalette()
@@ -311,14 +306,13 @@ internal class ReaderActivity : FragmentActivity() {
             setContent {
                 ReaderColors(palette) {
                     ReaderTopControls(
-                        visible = controlsVisible,
+                        visibility = topControlsVisibility,
                         title = bookTitle,
                         chapterTitle = chapterTitle,
                         bookmarked = bookmarkIconOverride ?: (bookmarkAtLocation != null),
                         canToggleBookmark = bookmarkMatchReady && !bookmarkWritePending,
                         onToggleBookmark = ::toggleBookmark,
                         onBack = { onBackPressedDispatcher.onBackPressed() },
-                        onHidden = { readerControlHidden(top = true) },
                     )
                 }
             }
@@ -327,12 +321,14 @@ internal class ReaderActivity : FragmentActivity() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 ReaderColors(palette) {
+                    val controlsSettledHidden = controlsHidden
+                    if (controlsSettledHidden) SideEffect { pendingReaderSheetBack.isEnabled = false }
                     Column {
                         if (!showBookmarks && dictionarySelection == null) {
                             ReaderBookmarkFeedback(bookmarkFeedback, Modifier.padding(horizontal = 16.dp))
                         }
                         ReaderBottomControls(
-                            visible = controlsVisible,
+                            visibility = bottomControlsVisibility,
                             progression = paginationProgress ?: displayedLocation?.locations?.totalProgression,
                             canShowChapters = chapters.isNotEmpty(),
                             canShowBookmarks = bookmarks != null,
@@ -340,7 +336,6 @@ internal class ReaderActivity : FragmentActivity() {
                             onShowBookmarks = { showBookmarks = true },
                             onShowAppearance = { openPreferences(ReadingPreferenceTab.Appearance) },
                             onShowSettings = { openPreferences(ReadingPreferenceTab.Text) },
-                            onHidden = { readerControlHidden(top = false) },
                         )
                     }
                     if (showBookmarks) {
@@ -366,17 +361,17 @@ internal class ReaderActivity : FragmentActivity() {
                             showChapters = false
                         }
                     }
-                    preferenceTab?.takeIf { topControlsHidden && bottomControlsHidden }?.let { tab ->
+                    preferenceTab?.takeIf { controlsSettledHidden }?.let { tab ->
                         ReadingPreferencesSheet(
-                            app.readerAppearance, app.scope, tab, appearance.fullscreen, palette.dark, reflowable,
+                            app.readerAppearance, app.scope, tab, fullscreen, palette.dark, reflowable,
                             verticalText = verticalText,
                         ) {
                             preferenceTab = null
                             applyBarVisibility()
                         }
                     }
-                    dictionarySelection?.takeIf { topControlsHidden && bottomControlsHidden }?.let { selection ->
-                        ReaderDictionarySheet(selection, app.offlineDictionary, app.dictionarySettings, appearance.fullscreen, palette.dark) {
+                    dictionarySelection?.takeIf { controlsSettledHidden }?.let { selection ->
+                        ReaderDictionarySheet(selection, app.offlineDictionary, app.dictionarySettings, fullscreen, palette.dark) {
                             dictionarySelection = null
                             applyBarVisibility()
                         }
@@ -395,7 +390,7 @@ internal class ReaderActivity : FragmentActivity() {
                                 },
                                 ReaderMenuAction(R.string.reader_define, R.drawable.ic_search) {
                                     useSelection(menu.session, allowEmpty = true) { locator ->
-                                        pendingReaderSheetBack.isEnabled = !(topControlsHidden && bottomControlsHidden)
+                                        pendingReaderSheetBack.isEnabled = !controlsHidden
                                         dictionarySelection = locator.text.highlight.orEmpty().take(257)
                                     }
                                 },
@@ -468,10 +463,20 @@ internal class ReaderActivity : FragmentActivity() {
         }
         lifecycleScope.launch {
             try {
-                appearance = app.readerAppearance.appearance.filterNotNull().first()
+                val appearanceUpdates = app.readerAppearance.appearance.filterNotNull()
+                appearance = appearanceUpdates.first()
+                fullscreen = appearance.fullscreen
+                fullscreenViewport = fullscreen
                 applyPalette()
                 applyBarVisibility()
                 ViewCompat.requestApplyInsets(root)
+                launch {
+                    appearanceUpdates.map { it.fullscreen }.distinctUntilChanged().collect { enabled ->
+                        fullscreen = enabled
+                        applyLegacyNavigationBarColor()
+                        applyBarVisibility()
+                    }
+                }
                 launch {
                     app.readerAppearance.appearance.filterNotNull().map { it.theme }.distinctUntilChanged().collect { theme ->
                         appearance = appearance.copy(theme = theme)
@@ -546,19 +551,18 @@ internal class ReaderActivity : FragmentActivity() {
                     reflowable && it.reflowAnchor != null && initial?.href?.removeFragment()?.isEquivalent(it.locator.href.removeFragment()) == true
                 }
                 lifecycle.withResumed { attachNavigator(book, initial, inMemory) }
-                if (reflowable) {
-                    // StateFlow coalesces new values while one native reflow is being restored.
-                    app.readerAppearance.appearance.filterNotNull().map { it.layout.effectivePresentation() }
-                        .distinctUntilChanged().collect { updated ->
-                            try {
-                                applyPresentation(updated)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: IllegalStateException) {
-                                Log.w("ReaderActivity", "Could not restore the passage after a preference change", error)
-                            }
+                // Serialize viewport and typography reflows so they restore the same passage.
+                appearanceUpdates.map { it.fullscreen to (if (reflowable) it.layout.effectivePresentation() else presentation) }
+                    .distinctUntilChanged().collect { (enabled, updated) ->
+                        try {
+                            applyFullscreenViewport(enabled)
+                            if (reflowable) applyPresentation(updated)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: IllegalStateException) {
+                            Log.w("ReaderActivity", "Could not restore the passage after a preference change", error)
                         }
-                }
+                    }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -568,6 +572,29 @@ internal class ReaderActivity : FragmentActivity() {
                 )
             }
         }
+    }
+
+    private fun readerViewportInsets(insets: WindowInsetsCompat, immersive: Boolean): Insets {
+        val physical = Insets.max(
+            insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout()),
+            if (immersive) roundedCornerInsets(insets) else Insets.NONE,
+        )
+        val bars = if (immersive) WindowInsetsCompat.Type.captionBar() else WindowInsetsCompat.Type.systemBars()
+        return Insets.max(physical, insets.getInsetsIgnoringVisibility(bars))
+    }
+
+    private fun applyReaderInsets(insets: WindowInsetsCompat) {
+        // Revealing bars in immersive mode changes only their visibility, not Readium's frame.
+        val padding = readerViewportInsets(insets, fullscreenViewport)
+        readerRoot.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+        val controls = Insets.max(
+            insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars()),
+            insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.mandatorySystemGestures()),
+        )
+        val left = (controls.left - padding.left).coerceAtLeast(0)
+        val right = (controls.right - padding.right).coerceAtLeast(0)
+        topControls.setPadding(left, (controls.top - padding.top).coerceAtLeast(0), right, 0)
+        bottomControls.setPadding(left, 0, right, maxOf(footerHeight, controls.bottom - padding.bottom))
     }
 
     private fun roundedCornerInsets(insets: WindowInsetsCompat): Insets {
@@ -598,6 +625,7 @@ internal class ReaderActivity : FragmentActivity() {
         batteryIndicator.setTextColor(ColorUtils.setAlphaComponent(palette.text, 184))
         batteryDrawable.setColor(ColorUtils.setAlphaComponent(palette.text, 184))
         batteryDrawable.setBackgroundColor(palette.background)
+        applyLegacyNavigationBarColor()
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !palette.dark
             isAppearanceLightNavigationBars = !palette.dark
@@ -605,18 +633,29 @@ internal class ReaderActivity : FragmentActivity() {
         if (changed) navigator?.submitPreferences(navigatorPreferences())
     }
 
+    @Suppress("DEPRECATION")
+    private fun applyLegacyNavigationBarColor() {
+        if (Build.VERSION.SDK_INT in 26..28) {
+            // These versions use an opaque navigation bar and support both icon appearances.
+            window.navigationBarColor = if (fullscreen) palette.background else windowedNavigationBarColor
+        }
+    }
+
     private fun applyBarVisibility() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (!appearance.fullscreen) {
+            if (!fullscreen || controlsVisible) {
                 show(WindowInsetsCompat.Type.systemBars())
-            } else if (controlsVisible) {
-                show(WindowInsetsCompat.Type.statusBars())
-                hide(WindowInsetsCompat.Type.navigationBars())
             } else {
                 hide(WindowInsetsCompat.Type.systemBars())
             }
         }
+    }
+
+    private fun setControlsVisible(visible: Boolean) {
+        topControlsVisibility.targetState = visible
+        bottomControlsVisibility.targetState = visible
+        applyBarVisibility()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -659,18 +698,16 @@ internal class ReaderActivity : FragmentActivity() {
     private fun navigatorPreferences() = presentation.toNavigatorPreferences(palette, resources.configuration.fontScale.toDouble())
 
     private fun openPreferences(tab: ReadingPreferenceTab) {
-        controlsVisible = false
-        applyBarVisibility()
+        setControlsVisible(false)
         refreshBookmarkMatch()
-        pendingReaderSheetBack.isEnabled = !(topControlsHidden && bottomControlsHidden)
+        pendingReaderSheetBack.isEnabled = !controlsHidden
         chapterTitleJob?.cancel()
         verticalText = navigator?.settings?.value?.verticalText == true
         preferenceTab = tab
     }
 
     private fun hideControlsForPassage() {
-        controlsVisible = false
-        applyBarVisibility()
+        setControlsVisible(false)
         refreshBookmarkMatch()
         chapterTitleJob?.cancel()
     }
@@ -1046,12 +1083,6 @@ internal class ReaderActivity : FragmentActivity() {
         }
     }
 
-    private fun readerControlHidden(top: Boolean) {
-        if (controlsVisible) return
-        if (top) topControlsHidden = true else bottomControlsHidden = true
-        if (topControlsHidden && bottomControlsHidden) pendingReaderSheetBack.isEnabled = false
-    }
-
     private fun readerNavigated() {
         paginationEngine.onNavigation()
         if (highlightMenu != null) closeHighlightMenu()
@@ -1135,6 +1166,72 @@ internal class ReaderActivity : FragmentActivity() {
         footerContainer.setPadding(footerPadding, 0, footerPadding, 0)
     }
 
+    private suspend fun applyFullscreenViewport(enabled: Boolean) {
+        if (fullscreenViewport == enabled) return
+        val insets = ViewCompat.getRootWindowInsets(readerRoot)
+        val resized = insets == null ||
+            readerViewportInsets(insets, enabled) != readerViewportInsets(insets, fullscreenViewport)
+        val reader = navigator?.takeIf { resized && reflowable && didDisplay }
+
+        fun applyViewport() {
+            fullscreenViewport = enabled
+            if (insets != null) applyReaderInsets(insets) else ViewCompat.requestApplyInsets(readerRoot)
+        }
+
+        if (reader == null) {
+            applyViewport()
+            return
+        }
+
+        repositioning = true
+        try {
+            val checkpoint = try {
+                rememberCustomizationCheckpoint(reader)
+            } finally {
+                applyViewport()
+            }
+            val generation = pageEvents.value
+            // Wait for Readium's resize pagination before navigating within the resized page.
+            withTimeoutOrNull(550) { pageEvents.first { it > generation } }
+            restoreCustomizationCheckpoint(reader, checkpoint, reader.settings.value.scroll)
+        } finally {
+            repositioning = false
+            // The engine's layout listener invalidates the old map only if the viewport changed.
+            paginationEngine.requestStart()
+            refreshBookmarkMatch()
+        }
+    }
+
+    private suspend fun rememberCustomizationCheckpoint(reader: EpubNavigatorFragment): SavedLocation {
+        customizationCheckpoint?.let { return it }
+        val current = reader.currentLocator.value
+        val anchor = reader.visiblePassage(current) ?: newest?.takeIf { it.locator.href == current.href }?.reflowAnchor
+        val checkpoint = SavedLocation(current, anchor, layoutKey)
+        customizationCheckpoint = checkpoint
+        anchorJob?.cancel()
+        newest = checkpoint
+        newestTime = System.currentTimeMillis()
+        flush()
+        return checkpoint
+    }
+
+    private suspend fun restoreCustomizationCheckpoint(
+        reader: EpubNavigatorFragment,
+        checkpoint: SavedLocation,
+        scrolling: Boolean,
+    ) {
+        val generation = pageEvents.value
+        reader.go(checkpoint.reflowAnchor ?: checkpoint.locator, animated = false)
+        withTimeoutOrNull(550) { pageEvents.first { it > generation } }
+        val restored = reader.currentLocator.value
+        lastObserved = restored
+        displayedLocation = restored
+        if (!scrolling) {
+            footerMarginResource = null
+            alignPageFooter(restored)
+        }
+    }
+
     private suspend fun applyPresentation(updated: ReaderLayout) {
         val reader = navigator ?: return
         if (presentation == updated) return
@@ -1147,24 +1244,13 @@ internal class ReaderActivity : FragmentActivity() {
         }
         repositioning = true
         try {
-            if (customizationCheckpoint == null) {
-                val current = reader.currentLocator.value
-                val anchor = reader.visiblePassage(current) ?: newest?.takeIf { it.locator.href == current.href }?.reflowAnchor
-                val checkpoint = SavedLocation(current, anchor, layoutKey)
-                customizationCheckpoint = checkpoint
-                anchorJob?.cancel()
-                newest = checkpoint
-                newestTime = System.currentTimeMillis()
-                flush()
-            }
-
+            val checkpoint = rememberCustomizationCheckpoint(reader)
             val shouldScroll = updated.scroll || reader.settings.value.verticalText
             val switchedMode = reader.settings.value.scroll != shouldScroll
             val changedFont = updated.font.bundled.takeIf { presentation.font != updated.font }
             presentation = updated
             applyViewportSpacing()
             reader.submitPreferences(navigatorPreferences())
-            val checkpoint = customizationCheckpoint ?: return
 
             // A mode switch rebuilds Readium's pager. Wait for the CSS of the new WebView before
             // returning to the quote, so Readium's own restoration cannot undo our jump.
@@ -1182,16 +1268,7 @@ internal class ReaderActivity : FragmentActivity() {
             withTimeoutOrNull(1_700) {
                 while (reader.evaluateJavascript(ready) != "true") delay(55)
             }
-            val generation = pageEvents.value
-            reader.go(checkpoint.reflowAnchor ?: checkpoint.locator, animated = false)
-            withTimeoutOrNull(550) { pageEvents.first { it > generation } }
-            val restored = reader.currentLocator.value
-            lastObserved = restored
-            displayedLocation = restored
-            if (!shouldScroll) {
-                footerMarginResource = null
-                alignPageFooter(restored)
-            }
+            restoreCustomizationCheckpoint(reader, checkpoint, shouldScroll)
         } finally {
             repositioning = false
             paginationEngine.requestStart()
@@ -1303,11 +1380,8 @@ internal class ReaderActivity : FragmentActivity() {
                 val inCenter = x > viewport.width * 0.3f && x < viewport.width * 0.7f &&
                     y > viewport.height * 0.15f && y < viewport.height * 0.85f
                 if (!inCenter) return false
-                controlsVisible = !controlsVisible
-                applyBarVisibility()
+                setControlsVisible(!controlsVisible)
                 if (controlsVisible) {
-                    topControlsHidden = false
-                    bottomControlsHidden = false
                     displayedLocation?.let(::updateChapterTitle)
                 }
                 else chapterTitleJob?.cancel()
@@ -1342,7 +1416,7 @@ internal class ReaderActivity : FragmentActivity() {
                 publication = book.publication,
                 assetDigest = book.book.assetSha256,
                 cache = app.paginationCache,
-                fullscreen = appearance.fullscreen,
+                fullscreen = { fullscreenViewport },
             )
             paginationEngine.onUpdate = {
                 paginationProgress = paginationEngine.progress
@@ -1511,6 +1585,7 @@ internal class ReaderActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyBarVisibility()
         paginationEngine.requestStart()
         registerBatteryReceiver()
     }

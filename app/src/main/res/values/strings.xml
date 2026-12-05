@@ -130,7 +130,7 @@
     <string name="reader_battery_indicator_hint">Displays battery level in the reader footer</string>
     <string name="reader_battery_indicator_format">%1$d%%</string>
     <string name="reader_battery_charging_description">%1$s, charging</string>
-    <string name="reader_fullscreen_next_open">Applies the next time you open a book.</string>
+    <string name="reader_fullscreen_hint">Hide the system bars while reading.</string>
     <string name="reader_settings">Reader settings</string>
     <string name="reader_theme_sample">Aa</string>
     <string name="reader_preference_save_error">Could not save the reader preference.</string>

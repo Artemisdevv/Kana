@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -38,7 +37,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
@@ -53,7 +51,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,9 +60,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -75,11 +74,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.preferences.ReaderAlignment
@@ -90,6 +86,7 @@ import com.artemis.ebookreader.data.preferences.ReaderPalette
 import com.artemis.ebookreader.data.preferences.ReaderScale
 import com.artemis.ebookreader.data.preferences.ReaderTheme
 import com.artemis.ebookreader.data.preferences.ReaderWeight
+import com.artemis.ebookreader.feature.reader.ReaderModalSheet
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.transitionInput
 import java.io.IOException
@@ -137,28 +134,14 @@ internal fun ReadingPreferencesSheet(
     verticalText: Boolean,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    ReaderModalSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        scrimColor = Color.Black.copy(alpha = 0.10f),
-    ) {
-        val view = LocalView.current
-        SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.let { window ->
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightNavigationBars = !dark
-                    isAppearanceLightStatusBars = !dark
-                    if (fullscreen) {
-                        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                        hide(WindowInsetsCompat.Type.systemBars())
-                    }
-                }
-            }
-        }
+        fullscreen = fullscreen,
+        dark = dark,
+        onDismiss = onDismiss,
+    ) { bodyModifier ->
         ReadingPreferences(
-            settings, scope, Modifier.fillMaxHeight(0.92f), initialTab, reflowable = reflowable,
+            settings, scope, bodyModifier, initialTab, reflowable = reflowable,
             verticalText = verticalText, inReader = true,
         )
     }
@@ -204,52 +187,71 @@ internal fun ReadingPreferences(
     fun setBatteryIndicator(enabled: Boolean) = save { settings.setShowBattery(enabled) }
     fun setKeepScreenAwake(enabled: Boolean) = save { settings.setKeepScreenAwake(enabled) }
 
-    if (inReader) Column(modifier.fillMaxWidth()) {
-        if (fontSubpage) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { fontSubpage = false }) { Text("‹  ${stringResource(R.string.reader_text)}") }
-                Text(stringResource(R.string.reader_font_family), style = MaterialTheme.typography.titleMedium)
-            }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                FontFamilyOptions(current.layout.font) { font -> edit { it.copy(font = font) } }
-            }
-            return@Column
-        }
-        PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = Color.Transparent) {
-            for (choice in ReadingPreferenceTab.entries) {
-                Tab(selected = choice == tab, onClick = { tab = choice }, text = { Text(stringResource(choice.label)) })
-            }
-        }
+    if (inReader) {
         val tabState = rememberSaveableStateHolder()
+        val tabOffset = with(LocalDensity.current) { 12.dp.roundToPx() }
+        val pageOffset = with(LocalDensity.current) { 24.dp.roundToPx() }
+        val tabsRunLeftToRight = LocalLayoutDirection.current == LayoutDirection.Ltr
         AnimatedContent(
-            targetState = tab,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            transitionSpec = { Motion.fadeThrough(Motion.Panel).using(null) },
-            label = "Reader preference tab",
-        ) { displayedTab ->
-            tabState.SaveableStateProvider(displayedTab) {
-                Column(
-                    Modifier.fillMaxSize().transitionInput(displayedTab == tab).verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding + 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    when (displayedTab) {
-                        ReadingPreferenceTab.Appearance -> AppearanceOptions(
-                            current.theme, current.fullscreen, current.showPageNumbers, current.showBattery, inReader,
-                            onTheme = ::setTheme,
-                            onFullscreen = ::setFullscreen,
-                            onPageNumbers = ::setPageNumbers,
-                            onBatteryIndicator = ::setBatteryIndicator,
-                        )
-                        ReadingPreferenceTab.Text -> if (reflowable) TextOptions(current.layout, ::edit, palette = palette,
-                            onOpenFontFamily = { fontSubpage = true }) else FixedLayoutNote()
-                        ReadingPreferenceTab.Layout -> {
-                            if (reflowable) LayoutOptions(current.layout, verticalText, ::edit, palette = palette) else FixedLayoutNote()
-                            ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake, inReader = true)
+            targetState = fontSubpage,
+            modifier = modifier.fillMaxWidth().clipToBounds(),
+            transitionSpec = { Motion.sharedAxis(targetState, pageOffset, Motion.Panel).using(null) },
+            label = "Reader preference page",
+        ) { showingFonts ->
+            Column(Modifier.fillMaxSize().transitionInput(showingFonts == fontSubpage)) {
+                if (showingFonts) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { fontSubpage = false }) { Text("‹  ${stringResource(R.string.reader_text)}") }
+                        Text(stringResource(R.string.reader_font_family), style = MaterialTheme.typography.titleMedium)
+                    }
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        FontFamilyOptions(current.layout.font) { font -> edit { it.copy(font = font) } }
+                    }
+                } else {
+                    PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = Color.Transparent) {
+                        for (choice in ReadingPreferenceTab.entries) {
+                            Tab(selected = choice == tab, onClick = { tab = choice }, text = { Text(stringResource(choice.label)) })
                         }
                     }
-                    if (saveFailed) {
-                        Text(stringResource(R.string.reader_preference_save_error), color = MaterialTheme.colorScheme.error)
+                    AnimatedContent(
+                        targetState = tab,
+                        modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                        transitionSpec = {
+                            val towardLaterTab = targetState.ordinal > initialState.ordinal
+                            Motion.sharedAxis(towardLaterTab == tabsRunLeftToRight, tabOffset, duration = 160).using(null)
+                        },
+                        label = "Reader preference tab",
+                    ) { displayedTab ->
+                        tabState.SaveableStateProvider(displayedTab) {
+                            Column(
+                                Modifier.fillMaxSize().transitionInput(displayedTab == tab).verticalScroll(rememberScrollState())
+                                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding + 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                when (displayedTab) {
+                                    ReadingPreferenceTab.Appearance -> AppearanceOptions(
+                                        current.theme, current.fullscreen, current.showPageNumbers, current.showBattery, inReader,
+                                        onTheme = ::setTheme,
+                                        onFullscreen = ::setFullscreen,
+                                        onPageNumbers = ::setPageNumbers,
+                                        onBatteryIndicator = ::setBatteryIndicator,
+                                    )
+                                    ReadingPreferenceTab.Text -> if (reflowable) TextOptions(
+                                        current.layout, ::edit, palette = palette, onOpenFontFamily = { fontSubpage = true },
+                                    ) else FixedLayoutNote()
+                                    ReadingPreferenceTab.Layout -> {
+                                        if (reflowable) LayoutOptions(current.layout, verticalText, ::edit, palette = palette) else FixedLayoutNote()
+                                        ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake, inReader = true)
+                                    }
+                                }
+                                if (saveFailed) {
+                                    Text(stringResource(R.string.reader_preference_save_error), color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -368,21 +370,9 @@ private fun AppearanceOptions(
     }
     if (!inReader) SettingsDivider()
     if (inReader) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.reader_fullscreen)) },
-                    supportingContent = { Text(stringResource(R.string.reader_fullscreen_next_open)) },
-                    trailingContent = { Switch(checked = fullscreen, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(fullscreen, role = Role.Switch, onValueChange = onFullscreen),
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-            }
-        }
+        ReaderPreferenceSwitch(
+            R.string.reader_fullscreen, R.string.reader_fullscreen_hint, fullscreen, onFullscreen,
+        )
     } else {
         ListItem(
             headlineContent = { Text(stringResource(R.string.reader_fullscreen)) },
@@ -392,66 +382,71 @@ private fun AppearanceOptions(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-    if (inReader) PageNumbersOption(showPageNumbers, onPageNumbers, inReader = true)
-    if (inReader) BatteryIndicatorOption(showBattery, onBatteryIndicator, inReader = true)
-}
-
-@Composable
-private fun PageNumbersOption(showPageNumbers: Boolean, onPageNumbers: (Boolean) -> Unit, grouped: Boolean = false, inReader: Boolean = false) {
     if (inReader) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.reader_show_page_numbers)) },
-                    supportingContent = { Text(stringResource(R.string.reader_page_numbers_hint)) },
-                    trailingContent = { Switch(checked = showPageNumbers, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(showPageNumbers, role = Role.Switch, onValueChange = onPageNumbers),
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-            }
-        }
-    } else {
-        ListItem(
-            headlineContent = { Text(stringResource(R.string.reader_show_page_numbers)) },
-            supportingContent = { Text(stringResource(R.string.reader_page_numbers_hint)) },
-            trailingContent = { Switch(checked = showPageNumbers, onCheckedChange = null) },
-            modifier = Modifier.toggleable(showPageNumbers, role = Role.Switch, onValueChange = onPageNumbers),
-            colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
+        ReaderPreferenceSwitch(
+            R.string.reader_show_page_numbers, R.string.reader_page_numbers_hint, showPageNumbers, onPageNumbers,
+        )
+        ReaderPreferenceSwitch(
+            R.string.reader_show_battery_indicator, R.string.reader_battery_indicator_hint, showBattery, onBatteryIndicator,
         )
     }
 }
 
 @Composable
-private fun BatteryIndicatorOption(showBattery: Boolean, onBatteryIndicator: (Boolean) -> Unit, grouped: Boolean = false, inReader: Boolean = false) {
-    if (inReader) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+private fun ReaderPreferenceSwitch(
+    @StringRes label: Int,
+    @StringRes supportingText: Int,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        // These cards always show a label, a description and a switch. A single row can
+        // measure them directly without ListItem's intrinsic line-count measurement.
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                .heightIn(min = 72.dp)
+                .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.reader_show_battery_indicator)) },
-                    supportingContent = { Text(stringResource(R.string.reader_battery_indicator_hint)) },
-                    trailingContent = { Switch(checked = showBattery, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(showBattery, role = Role.Switch, onValueChange = onBatteryIndicator),
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(supportingText),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Switch(checked = checked, onCheckedChange = null)
         }
-    } else {
-        ListItem(
-            headlineContent = { Text(stringResource(R.string.reader_show_battery_indicator)) },
-            supportingContent = { Text(stringResource(R.string.reader_battery_indicator_hint)) },
-            trailingContent = { Switch(checked = showBattery, onCheckedChange = null) },
-            modifier = Modifier.toggleable(showBattery, role = Role.Switch, onValueChange = onBatteryIndicator),
-            colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
-        )
     }
+}
+
+@Composable
+private fun PageNumbersOption(showPageNumbers: Boolean, onPageNumbers: (Boolean) -> Unit, grouped: Boolean = false) {
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.reader_show_page_numbers)) },
+        supportingContent = { Text(stringResource(R.string.reader_page_numbers_hint)) },
+        trailingContent = { Switch(checked = showPageNumbers, onCheckedChange = null) },
+        modifier = Modifier.toggleable(showPageNumbers, role = Role.Switch, onValueChange = onPageNumbers),
+        colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
+    )
+}
+
+@Composable
+private fun BatteryIndicatorOption(showBattery: Boolean, onBatteryIndicator: (Boolean) -> Unit, grouped: Boolean = false) {
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.reader_show_battery_indicator)) },
+        supportingContent = { Text(stringResource(R.string.reader_battery_indicator_hint)) },
+        trailingContent = { Switch(checked = showBattery, onCheckedChange = null) },
+        modifier = Modifier.toggleable(showBattery, role = Role.Switch, onValueChange = onBatteryIndicator),
+        colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
+    )
 }
 
 @Composable

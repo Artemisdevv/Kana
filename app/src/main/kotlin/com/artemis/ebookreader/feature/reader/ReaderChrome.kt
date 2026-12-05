@@ -4,9 +4,10 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -39,12 +40,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -59,6 +60,7 @@ import com.artemis.ebookreader.data.preferences.ReaderPalette
 import com.artemis.ebookreader.publication.contentsWithDepth
 import com.artemis.ebookreader.ui.readingPercentage
 import com.artemis.ebookreader.ui.Motion
+import com.artemis.ebookreader.ui.transitionInput
 import com.artemis.ebookreader.ui.theme.EBookReaderTheme
 import org.readium.r2.shared.publication.Link
 
@@ -88,16 +90,16 @@ internal fun ReaderColors(palette: ReaderPalette, content: @Composable () -> Uni
 
 @Composable
 internal fun ReaderTopControls(
-    visible: Boolean,
+    visibility: MutableTransitionState<Boolean>,
     title: String,
     chapterTitle: String?,
     bookmarked: Boolean,
     canToggleBookmark: Boolean,
     onToggleBookmark: () -> Unit,
     onBack: () -> Unit,
-    onHidden: () -> Unit,
 ) {
-    FloatingReaderPanel(visible, slideDirection = -1, onHidden) {
+    val visible = visibility.targetState
+    FloatingReaderPanel(visibility, slideDirection = -1) {
         Row(Modifier.padding(top = 5.dp, end = 14.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 onClick = onBack,
@@ -129,7 +131,7 @@ internal fun ReaderTopControls(
 
 @Composable
 internal fun ReaderBottomControls(
-    visible: Boolean,
+    visibility: MutableTransitionState<Boolean>,
     progression: Double?,
     canShowChapters: Boolean,
     canShowBookmarks: Boolean,
@@ -137,9 +139,9 @@ internal fun ReaderBottomControls(
     onShowBookmarks: () -> Unit,
     onShowAppearance: () -> Unit,
     onShowSettings: () -> Unit,
-    onHidden: () -> Unit,
 ) {
-    FloatingReaderPanel(visible, slideDirection = 1, onHidden) {
+    val visible = visibility.targetState
+    FloatingReaderPanel(visibility, slideDirection = 1) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -189,21 +191,25 @@ internal fun ReaderBottomControls(
 private fun readerIconButtonColors() = IconButtonDefaults.iconButtonColors(disabledContentColor = LocalContentColor.current)
 
 @Composable
-private fun FloatingReaderPanel(visible: Boolean, slideDirection: Int, onHidden: () -> Unit, content: @Composable () -> Unit) {
-    val state = remember { MutableTransitionState(false) }
-    val hidden = !visible && state.isIdle && !state.currentState
-    val onHiddenNow = rememberUpdatedState(onHidden)
-    LaunchedEffect(visible) { state.targetState = visible }
-    LaunchedEffect(hidden) { if (hidden) onHiddenNow.value() }
+private fun FloatingReaderPanel(
+    visibility: MutableTransitionState<Boolean>,
+    slideDirection: Int,
+    content: @Composable () -> Unit,
+) {
+    // The slide stays inside the panel's vertical margin, clear of either system bar.
+    val slide = with(LocalDensity.current) { 8.dp.roundToPx() * slideDirection }
     AnimatedVisibility(
-        visibleState = state,
-        enter = fadeIn(tween(Motion.Panel, easing = Motion.enter)) +
-            slideInVertically(tween(Motion.Panel, easing = Motion.enter)) { slideDirection * it / 5 },
-        exit = fadeOut(tween(Motion.Feedback, easing = Motion.exit)) +
-            slideOutVertically(tween(Motion.Feedback, easing = Motion.exit)) { slideDirection * it / 5 },
+        visibleState = visibility,
+        enter = fadeIn(Motion.standard(Motion.Panel)) +
+            slideInVertically(Motion.standard(Motion.Panel)) { slide } +
+            scaleIn(Motion.standard(Motion.Panel), initialScale = 0.96f),
+        exit = fadeOut(Motion.standard(Motion.Panel)) +
+            slideOutVertically(Motion.standard(Motion.Panel)) { slide } +
+            scaleOut(Motion.standard(Motion.Panel), targetScale = 0.96f),
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .transitionInput(visibility.targetState),
             color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f),
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(24.dp),
