@@ -2,6 +2,7 @@ package com.artemis.ebookreader.feature.settings
 
 import android.widget.Toast
 import android.text.format.Formatter
+import android.content.res.Resources
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
@@ -43,11 +44,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.update.UpdateProblem
@@ -139,7 +144,7 @@ internal fun FullScreenUpdate(
                         Icon(painterResource(R.drawable.ic_settings_issue), contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(24.dp))
                     }
                 } else {
-                    Image(painterResource(R.mipmap.ic_launcher), contentDescription = null, modifier = Modifier.size(96.dp))
+                    UpdateLauncherIcon()
                 }
             }
             Text(stringResource(title), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
@@ -170,12 +175,18 @@ internal fun FullScreenUpdate(
                 InfoRow(stringResource(R.string.update_installed_label), updates.installedVersion)
             }
             when (state) {
-                is UpdateStatus.Ready -> state.notice?.let { Text(stringResource(when (it) {
-                    InstallNotice.PermissionRequired -> R.string.update_permission_required
-                    InstallNotice.PermissionDenied -> R.string.update_permission_denied
-                    InstallNotice.Cancelled -> R.string.update_install_cancelled
-                    InstallNotice.Failed -> R.string.update_install_error
-                }), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                is UpdateStatus.Ready -> {
+                    state.notice?.let { Text(stringResource(when (it) {
+                        InstallNotice.PermissionRequired -> R.string.update_permission_required
+                        InstallNotice.PermissionDenied -> R.string.update_permission_denied
+                        InstallNotice.Cancelled -> R.string.update_install_cancelled
+                        InstallNotice.Failed -> R.string.update_install_error
+                    }), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    state.checkProblem?.let {
+                        Text(stringResource(it.fullLabel), color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = updates::manualCheck) { Text(stringResource(R.string.update_retry)) }
+                    }
+                }
                 is UpdateStatus.Failed -> Text(stringResource(state.problem.fullLabel), color = MaterialTheme.colorScheme.error)
                 is UpdateStatus.Installing -> Text(stringResource(R.string.update_installer_handling), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 UpdateStatus.Current -> Text(stringResource(R.string.update_status_current_description), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -191,6 +202,23 @@ internal fun FullScreenUpdate(
         confirmButton = { TextButton(onClick = { showDownloadExit = false; updates.continueDownloadInBackground() }) { Text(stringResource(R.string.update_continue_background)) } },
         dismissButton = { TextButton(onClick = { showDownloadExit = false; updates.cancelDownload(); updates.continueDownloadInBackground() }) { Text(stringResource(R.string.update_cancel_download)) } },
     )
+}
+
+@Composable
+private fun UpdateLauncherIcon() {
+    val context = LocalContext.current
+    val size = 96.dp
+    val pixels = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
+    val icon = remember(context, pixels) {
+        // Use Android's drawable renderer for both adaptive icons and legacy bitmaps.
+        try {
+            ContextCompat.getDrawable(context, R.mipmap.ic_launcher)?.toBitmap(pixels, pixels)?.asImageBitmap()
+        } catch (_: Resources.NotFoundException) {
+            null
+        }
+    }
+    if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(size))
+    else Image(painterResource(R.drawable.kana_brand_foreground), contentDescription = null, modifier = Modifier.size(size))
 }
 
 @Composable

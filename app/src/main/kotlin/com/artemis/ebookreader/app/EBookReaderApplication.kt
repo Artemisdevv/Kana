@@ -17,12 +17,15 @@ import com.artemis.ebookreader.data.update.AndroidUpdatePackageInfo
 import com.artemis.ebookreader.data.update.GithubReleases
 import com.artemis.ebookreader.data.update.GithubUpdateHttp
 import com.artemis.ebookreader.data.update.UpdateFiles
+import com.artemis.ebookreader.feature.reader.ReaderActivity
 import com.artemis.ebookreader.feature.settings.UpdateController
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 internal class EBookReaderApplication : Application() {
@@ -32,11 +35,16 @@ internal class EBookReaderApplication : Application() {
     val libraryLayout by lazy { LibraryLayoutSettings(readerAppearanceStore, scope) }
     val offlineDictionary by lazy { OfflineDictionary(this) }
     val dictionarySettings by lazy { DictionarySettings(readerAppearanceStore, scope) }
+    private val startedReaders = mutableSetOf<ReaderActivity>()
+    private val mutableReaderActive = MutableStateFlow(false)
+    val readerActive = mutableReaderActive.asStateFlow()
     val updates by lazy {
         val packages = AndroidUpdatePackageInfo(this)
         val http = GithubUpdateHttp()
         val files = UpdateFiles(File(filesDir, UpdateFiles.directoryName), packages, http)
-        UpdateController(UpdateSettings(readerAppearanceStore), packages, GithubReleases(http), files, scope)
+        UpdateController(UpdateSettings(readerAppearanceStore), packages, GithubReleases(http), files, scope) { error ->
+            Log.w("KanaUpdater", "Release check failed", error)
+        }
     }
     private val database by lazy {
         Room.databaseBuilder(this, LibraryDatabase::class.java, LibraryDatabaseName).build()
@@ -47,6 +55,7 @@ internal class EBookReaderApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         readerAppearance
+        scope.launch(Dispatchers.Main) { updates.startAutomaticCheck() }
         scope.launch {
             try {
                 library.recover()
@@ -56,5 +65,10 @@ internal class EBookReaderApplication : Application() {
                 Log.e("EBookReader", "Library recovery failed", error)
             }
         }
+    }
+
+    fun setReaderStarted(reader: ReaderActivity, started: Boolean) {
+        if (started) startedReaders.add(reader) else startedReaders.remove(reader)
+        mutableReaderActive.value = startedReaders.isNotEmpty()
     }
 }

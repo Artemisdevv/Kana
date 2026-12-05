@@ -66,7 +66,7 @@ internal fun UpdatePresentation(
         Box(Modifier.fillMaxSize().then(shellModifier)) {
             content {
                 fromSettings = true
-                updates.showCurrent()
+                updates.manualCheck()
             }
         }
 

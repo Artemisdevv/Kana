@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appearance by app.appAppearance.appearance.collectAsStateWithLifecycle()
             val activityState by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+            val readerActive by app.readerActive.collectAsStateWithLifecycle()
             val dark = appearance.mode.isDark(isSystemInDarkTheme())
             val colors = appColorScheme(appearance.colorTheme, dark, appearance.amoledBlack)
             SideEffect {
@@ -75,7 +76,7 @@ class MainActivity : ComponentActivity() {
             }
             EBookReaderTheme(colorScheme = colors) {
                 UpdatePresentation(
-                    app.updates, activityState == Lifecycle.State.RESUMED,
+                    app.updates, activityState == Lifecycle.State.RESUMED && !readerActive,
                     ::requestUpdateInstall, ::openInstallPermission,
                 ) { onShowUpdate ->
                     ReaderShell(library, app.readerAppearance, app.appAppearance, app.updates, onShowUpdate) { bookId ->
@@ -87,11 +88,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        app.updates.onForeground()
     }
 
     private fun canInstallUpdates(): Boolean =

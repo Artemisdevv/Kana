@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.feature.settings
 
+import com.artemis.ebookreader.BuildConfig
 import com.artemis.ebookreader.data.preferences.UpdatePreferences
 import com.artemis.ebookreader.data.preferences.shouldPromptForRelease
 import com.artemis.ebookreader.data.update.GithubReleases
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 internal sealed interface UpdateStatus {
     data object Idle : UpdateStatus
@@ -44,9 +47,9 @@ internal class UpdateController(
     private val releases: GithubReleases,
     private val files: UpdateFiles,
     private val scope: CoroutineScope,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val reportCheckFailure: (Exception) -> Unit = {},
 ) {
-    val installedVersion = packages.installed.versionName ?: packages.installed.versionCode.toString()
+    val installedVersion = BuildConfig.VERSION_NAME
     val automatic = preferences.automatic
     private val mutableStatus = MutableStateFlow<UpdateStatus>(UpdateStatus.Idle)
     val status = mutableStatus.asStateFlow()
@@ -55,6 +58,7 @@ internal class UpdateController(
     private var recovered = false
     private var ready: KanaRelease? = null
     private var operation: Job? = null
+    private var automaticStarted = false
     @Volatile private var lastAutomaticCheck: Job? = null
     private var checking = false
     private var manualRequested = false
@@ -64,23 +68,16 @@ internal class UpdateController(
     private var deferredInstall: InstallOutcome? = null
     private var deferredPermission: Boolean? = null
 
-    fun onForeground() = check(manual = false)
-    fun manualCheck() = check(manual = true)
-
-    fun showCurrent() {
-        if (status.value == UpdateStatus.Idle) manualCheck() else mutableVisible.value = true
+    fun startAutomaticCheck() {
+        if (automaticStarted) return
+        automaticStarted = true
+        check(manual = false)
     }
 
+    fun manualCheck() = check(manual = true)
+
     fun setAutomatic(enabled: Boolean) {
-        if (!enabled) {
-            allowAutomaticPrompt = false
-            if (checking && !manualRequested) {
-                checking = false
-                manualRequested = false
-                operation?.cancel()
-                mutableStatus.value = ready?.let(UpdateStatus::Ready) ?: UpdateStatus.Idle
-            }
-        }
+        if (!enabled) allowAutomaticPrompt = false
         settingsWrite?.cancel()
         settingsWrite = scope.launch {
             try {
@@ -146,26 +143,31 @@ internal class UpdateController(
 
     private fun check(manual: Boolean) {
         if (manual) {
-            mutableVisible.value = true
             if (checking) {
                 manualRequested = true
                 allowAutomaticPrompt = false
+                mutableStatus.value = UpdateStatus.Checking
+                mutableVisible.value = true
                 return
             }
+            mutableVisible.value = true
         }
         if (status.value is UpdateStatus.Installing || status.value is UpdateStatus.PreparingInstall) return
         if (operation?.isCompleted == false) return
+        val previousReady = status.value as? UpdateStatus.Ready
         checking = true
         manualRequested = manual
         allowAutomaticPrompt = !manual
         if (manual) mutableStatus.value = UpdateStatus.Checking
         val checkJob = launchOperation {
+            var failureProblem = UpdateProblem.Storage
             try {
                 if (!recovered) {
                     ready = files.recover()
                     recovered = true
-                    if (ready != null && (deferredInstall != null || deferredPermission != null)) {
-                        mutableStatus.value = UpdateStatus.Ready(checkNotNull(ready))
+                    val downloaded = ready
+                    if (downloaded != null && (deferredInstall != null || deferredPermission != null)) {
+                        mutableStatus.value = UpdateStatus.Ready(downloaded)
                         deferredInstall?.let(::installResult)
                         deferredPermission?.let { permissionResult(it, returnedFromSettings = true) }
                         mutableVisible.value = true
@@ -173,29 +175,39 @@ internal class UpdateController(
                     deferredInstall = null
                     deferredPermission = null
                 }
-                if (!manualRequested) {
-                    if (ready != null) {
-                        if (status.value == UpdateStatus.Idle) mutableStatus.value = UpdateStatus.Ready(checkNotNull(ready))
-                    }
-                    if (!preferences.reserveAutomaticCheck(clock()) && !manualRequested) return@launchOperation
-                }
-                mutableStatus.value = UpdateStatus.Checking
-                val newer = releases.latest(packages.installed.versionCode, packages.sdk)
+                if (status.value == UpdateStatus.Idle) ready?.let { mutableStatus.value = UpdateStatus.Ready(it) }
+                val automaticEnabled = if (manualRequested) false else preferences.automatic.first()
+                if (!manualRequested && !automaticEnabled) return@launchOperation
+                failureProblem = UpdateProblem.ReleaseMetadata
+                val installedCode = withContext(Dispatchers.IO) { packages.installed.versionCode }
+                failureProblem = UpdateProblem.Network
+                val newer = releases.latest(installedCode, packages.sdk)
                 val downloaded = ready
-                when {
-                    downloaded != null && (newer == null || downloaded.code >= newer.code) ->
-                        mutableStatus.value = UpdateStatus.Ready(downloaded)
-                    newer != null -> {
-                        mutableStatus.value = UpdateStatus.Available(newer)
-                        val dismissedCode = preferences.dismissedReleaseCode.first()
-                        if (allowAutomaticPrompt && shouldPromptForRelease(newer.code, dismissedCode)) mutableVisible.value = true
-                    }
-                    else -> mutableStatus.value = UpdateStatus.Current
+                val savedReady = (status.value as? UpdateStatus.Ready) ?: previousReady
+                if (downloaded != null && (newer == null || downloaded.code >= newer.code)) {
+                    mutableStatus.value = if (savedReady?.release == downloaded) savedReady.copy(checkProblem = null)
+                    else UpdateStatus.Ready(downloaded)
+                } else if (newer != null) {
+                    failureProblem = UpdateProblem.Storage
+                    val shouldPrompt = allowAutomaticPrompt &&
+                        shouldPromptForRelease(newer.code, preferences.dismissedReleaseCode.first())
+                    mutableStatus.value = UpdateStatus.Available(newer)
+                    if (shouldPrompt && allowAutomaticPrompt) mutableVisible.value = true
+                } else if (manualRequested) {
+                    mutableStatus.value = UpdateStatus.Current
                 }
-            } catch (error: IOException) {
-                val problem = (error as? UpdateException)?.problem ?: UpdateProblem.Network
-                mutableStatus.value = ready?.let { UpdateStatus.Ready(it, checkProblem = problem) }
-                    ?: UpdateStatus.Failed(problem)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                reportCheckFailure(error)
+                if (manualRequested) {
+                    val problem = (error as? UpdateException)?.problem ?: failureProblem
+                    mutableStatus.value = ready?.let { downloaded ->
+                        val savedReady = (status.value as? UpdateStatus.Ready) ?: previousReady
+                        if (savedReady?.release == downloaded) savedReady.copy(checkProblem = problem)
+                        else UpdateStatus.Ready(downloaded, checkProblem = problem)
+                    } ?: UpdateStatus.Failed(problem)
+                }
             } finally {
                 checking = false
             }

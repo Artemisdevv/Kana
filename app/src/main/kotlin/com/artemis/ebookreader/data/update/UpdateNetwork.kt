@@ -1,5 +1,7 @@
 package com.artemis.ebookreader.data.update
 
+import android.util.Log
+import com.artemis.ebookreader.BuildConfig
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.URI
@@ -63,6 +65,7 @@ internal class GithubUpdateHttp : UpdateHttp {
                 connection.setRequestProperty("Accept-Encoding", "identity")
                 connection.setRequestProperty("Accept", if (api) "application/vnd.github+json" else "application/octet-stream")
                 if (api) connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                if (api && BuildConfig.DEBUG) Log.d("KanaUpdater", "Requesting GitHub releases (${destination.rawQuery})")
                 val status = connection.responseCode
                 if (status == 200) {
                     return connection.inputStream.use { read(it, connection.contentLengthLong, checkActive) }

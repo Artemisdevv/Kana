@@ -101,6 +101,9 @@ class KanaUpdateTest {
             assertProblem(UpdateProblem.ReleaseMetadata) { selectRelease(listOf(page), 2, 36) }
         }
         assertProblem(UpdateProblem.ReleaseMetadata) { parseReleasePage("""{"message":"not an array"}""") }
+        val mixed = parseReleasePage("[${testReleaseJson()},${bad.first()}]")
+        assertEquals(testRelease, selectRelease(listOf(mixed), installedCode = 2, sdk = 36))
+        assertProblem(UpdateProblem.ReleaseMetadata) { selectRelease(listOf(mixed), installedCode = testRelease.code, sdk = 36) }
     }
 
     @Test fun reportsNetworkTimeoutAndRateLimits() = runBlocking {

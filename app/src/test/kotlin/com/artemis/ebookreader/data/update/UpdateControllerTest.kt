@@ -3,7 +3,6 @@ package com.artemis.ebookreader.data.update
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.artemis.ebookreader.data.preferences.UpdatePreferences
 import com.artemis.ebookreader.data.preferences.UpdateSettings
-import com.artemis.ebookreader.data.preferences.automaticCheckDue
 import com.artemis.ebookreader.data.preferences.shouldPromptForRelease
 import com.artemis.ebookreader.feature.settings.InstallNotice
 import com.artemis.ebookreader.feature.settings.InstallOutcome
@@ -29,31 +28,22 @@ import org.junit.rules.TemporaryFolder
 class UpdateControllerTest {
     @get:Rule val folder = TemporaryFolder()
 
-    @Test fun defaultAndThrottleSurviveReopeningDataStore() = runBlocking {
+    @Test fun automaticChecksDefaultToEnabledAndOptOutSurvivesReopeningDataStore() = runBlocking {
         val file = File(folder.newFolder(), "updates.preferences_pb")
-        val disabled = File(folder.newFolder(), "updates.preferences_pb")
         val first = Job()
         fun settings(file: File, job: Job) =
             UpdateSettings(PreferenceDataStoreFactory.create(scope = CoroutineScope(job + Dispatchers.IO)) { file })
         try {
             val firstStore = settings(file, first)
             assertTrue(firstStore.automatic.first())
-            assertTrue(firstStore.reserveAutomaticCheck(day))
-            assertFalse(firstStore.reserveAutomaticCheck(day + 1))
-            settings(disabled, first).setAutomatic(false)
+            firstStore.setAutomatic(false)
         } finally {
             first.cancel()
             first.join()
         }
         val second = Job()
         try {
-            val disabledStore = settings(disabled, second)
-            val reopenedStore = settings(file, second)
-            assertFalse(disabledStore.automatic.first())
-            assertFalse(disabledStore.reserveAutomaticCheck(3 * day))
-            assertFalse(reopenedStore.reserveAutomaticCheck(2 * day - 1))
-            assertTrue(automaticCheckDue(2 * day, day))
-            assertTrue(automaticCheckDue(10, day))
+            assertFalse(settings(file, second).automatic.first())
         } finally {
             second.cancel()
             second.join()
@@ -85,14 +75,8 @@ class UpdateControllerTest {
         }
     }
 
-    @Test fun coalescesChecksAndLetsManualBypassAnAutomaticReservation() = runBlocking {
+    @Test fun joinsAnInFlightAutomaticCheckAndRunsFreshManualChecksAfterward() = runBlocking {
         val prefs = FixturePreferences()
-        val automaticStarted = CompletableDeferred<Unit>()
-        val automaticAllowed = CompletableDeferred<Boolean>()
-        prefs.reservation = {
-            automaticStarted.complete(Unit)
-            automaticAllowed.await()
-        }
         val responded = CompletableDeferred<Unit>()
         val networkStarted = CompletableDeferred<Unit>()
         var requests = 0
@@ -103,34 +87,85 @@ class UpdateControllerTest {
             "[]".toByteArray()
         })
         val controller = controller(prefs, http, this)
-        controller.onForeground()
-        withTimeout(3_000) { automaticStarted.await() }
-        controller.manualCheck()
-        controller.manualCheck()
-        automaticAllowed.complete(false)
+        controller.startAutomaticCheck()
         withTimeout(3_000) { networkStarted.await() }
-        controller.onForeground()
+        assertEquals(UpdateStatus.Idle, controller.status.value)
+        assertFalse(controller.visible.value)
         controller.manualCheck()
+        controller.manualCheck()
+        controller.startAutomaticCheck()
+        assertEquals(UpdateStatus.Checking, controller.status.value)
         responded.complete(Unit)
         withTimeout(3_000) { controller.status.first { it == UpdateStatus.Current } }
         assertEquals(1, requests)
         assertTrue(controller.visible.value)
+        assertTrue(controller.dismiss())
+        controller.startAutomaticCheck()
+        controller.manualCheck()
+        withTimeout(3_000) { controller.status.first { it == UpdateStatus.Current } }
+        assertEquals(2, requests)
+    }
+
+    @Test fun automaticFailureIsSilentAndManualRetryCanRecover() = runBlocking {
+        var requests = 0
+        val http = FixtureHttp({ _, _ ->
+            when (++requests) {
+                1 -> throw IOException("offline")
+                2 -> error("unexpected transport failure")
+                else -> "[]".toByteArray()
+            }
+        })
+        val controller = controller(FixturePreferences(), http, this)
+        controller.startAutomaticCheck()
+        withTimeout(3_000) { controller.awaitAutomaticCheckSettled() }
+        assertEquals(UpdateStatus.Idle, controller.status.value)
+        assertFalse(controller.visible.value)
+        controller.startAutomaticCheck()
+        controller.manualCheck()
+        withTimeout(3_000) { controller.status.first { it == UpdateStatus.Failed(UpdateProblem.Network) } }
+        controller.manualCheck()
+        withTimeout(3_000) { controller.status.first { it == UpdateStatus.Current } }
+        assertEquals(3, requests)
+    }
+
+    @Test fun eachProcessChecksOnceAndAutomaticCurrentStaysSilent() = runBlocking {
+        var requests = 0
+        val prefs = FixturePreferences()
+        val http = FixtureHttp({ _, _ -> requests++; "[]".toByteArray() })
+        val firstProcess = controller(prefs, http, this)
+        repeat(2) {
+            firstProcess.startAutomaticCheck()
+            withTimeout(3_000) { firstProcess.awaitAutomaticCheckSettled() }
+        }
+        assertEquals(1, requests)
+        assertEquals(UpdateStatus.Idle, firstProcess.status.value)
+        assertFalse(firstProcess.visible.value)
+        val secondProcess = controller(prefs, http, this)
+        secondProcess.startAutomaticCheck()
+        withTimeout(3_000) { secondProcess.awaitAutomaticCheckSettled() }
+        assertEquals(2, requests)
+        prefs.setAutomatic(false)
+        val disabledProcess = controller(prefs, http, this)
+        disabledProcess.startAutomaticCheck()
+        withTimeout(3_000) { disabledProcess.awaitAutomaticCheckSettled() }
+        assertEquals(2, requests)
+        disabledProcess.manualCheck()
+        withTimeout(3_000) { disabledProcess.status.first { it == UpdateStatus.Current } }
+        assertEquals(3, requests)
     }
 
     @Test fun dismissalSuppressesAutomaticPromptAndInstallCancellationKeepsVerifiedDownload() = runBlocking {
         val prefs = FixturePreferences()
         val http = FixtureHttp({ _, api -> if (api) "[${testReleaseJson()}]".toByteArray() else testApkBytes })
-        val controller = controller(prefs, http, this)
-        controller.onForeground()
-        withTimeout(3_000) { controller.visible.first { it } }
-        assertEquals(UpdateStatus.Available(testRelease), controller.status.value)
-        assertTrue(controller.dismiss())
+        val firstProcess = controller(prefs, http, this)
+        firstProcess.startAutomaticCheck()
+        withTimeout(3_000) { firstProcess.visible.first { it } }
+        assertEquals(UpdateStatus.Available(testRelease), firstProcess.status.value)
+        assertTrue(firstProcess.dismiss())
         withTimeout(3_000) { prefs.dismissedReleaseCode.first { it == testRelease.code } }
-        controller.onForeground()
-        withTimeout(3_000) {
-            prefs.reservations.first { it == 2 }
-            while (controller.status.value is UpdateStatus.Checking) delay(1)
-        }
+        val controller = controller(prefs, http, this)
+        controller.startAutomaticCheck()
+        withTimeout(3_000) { controller.awaitAutomaticCheckSettled() }
         assertFalse(controller.visible.value)
         controller.manualCheck()
         withTimeout(3_000) { controller.status.first { it == UpdateStatus.Available(testRelease) } }
@@ -190,7 +225,7 @@ class UpdateControllerTest {
         controller.continueDownloadInBackground()
         assertFalse(controller.visible.value)
         assertTrue(controller.status.value is UpdateStatus.Downloading)
-        controller.showCurrent()
+        controller.manualCheck()
         assertTrue(controller.visible.value)
         controller.cancelDownload()
         withTimeout(3_000) { controller.status.first { it is UpdateStatus.Available } }
@@ -222,7 +257,8 @@ class UpdateControllerTest {
         assertFalse(controller.visible.value)
         assertNull(prefs.dismissedReleaseCode.value)
         prefs.failDismissal = false
-        controller.showCurrent()
+        controller.manualCheck()
+        withTimeout(3_000) { controller.status.first { it == UpdateStatus.Available(testRelease) } }
         assertTrue(controller.dismiss())
         assertEquals(testRelease.code, prefs.dismissedReleaseCode.value)
     }
@@ -250,30 +286,19 @@ class UpdateControllerTest {
         prefs: UpdatePreferences,
         http: UpdateHttp,
         scope: CoroutineScope,
-        clock: () -> Long = { day },
     ): UpdateController {
         val packages = FixturePackages()
-        return UpdateController(prefs, packages, GithubReleases(http), UpdateFiles(folder.newFolder(), packages, http), scope, clock)
+        return UpdateController(prefs, packages, GithubReleases(http), UpdateFiles(folder.newFolder(), packages, http), scope)
     }
 
     private class FixturePreferences : UpdatePreferences {
         override val automatic = MutableStateFlow(true)
         override val dismissedReleaseCode = MutableStateFlow<Long?>(null)
-        val reservations = MutableStateFlow(0)
         var failDismissal = false
-        var reservation: suspend () -> Boolean = { automatic.value }
         override suspend fun setAutomatic(enabled: Boolean) { automatic.value = enabled }
         override suspend fun dismissRelease(code: Long) {
             if (failDismissal) throw IOException("simulated DataStore write failure")
             dismissedReleaseCode.value = code
         }
-        override suspend fun reserveAutomaticCheck(now: Long): Boolean {
-            reservations.value++
-            return reservation()
-        }
-    }
-
-    private companion object {
-        const val day = 86_400_000L
     }
 }

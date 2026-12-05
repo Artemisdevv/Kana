@@ -18,7 +18,7 @@ internal class AndroidUpdatePackageInfo(context: Context) : UpdatePackageInfo {
     private val signingFlags = if (sdk >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
 
     @Suppress("DEPRECATION")
-    override val installed = manager.getPackageInfo(packageName, signingFlags).identity()
+    override val installed by lazy { manager.getPackageInfo(packageName, signingFlags).identity() }
 
     @Suppress("DEPRECATION")
     override fun currentInstalledVersionCode(): Long =

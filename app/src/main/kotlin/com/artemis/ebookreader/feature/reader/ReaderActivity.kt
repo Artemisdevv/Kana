@@ -1583,6 +1583,11 @@ internal class ReaderActivity : FragmentActivity() {
         super.onSaveInstanceState(outState)
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.setReaderStarted(this, true)
+    }
+
     override fun onResume() {
         super.onResume()
         applyBarVisibility()
@@ -1598,6 +1603,7 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     override fun onStop() {
+        app.setReaderStarted(this, false)
         flush()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onStop()

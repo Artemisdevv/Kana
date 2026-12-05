@@ -66,9 +66,12 @@ internal fun parseReleasePage(body: String): ReleasePage {
 
 internal fun selectRelease(pages: List<ReleasePage>, installedCode: Long, sdk: Int): KanaRelease? {
     val releases = pages.flatMap(ReleasePage::releases)
-    if (releases.isEmpty() && pages.any(ReleasePage::malformedStable)) throw UpdateException(UpdateProblem.ReleaseMetadata)
     val compatible = releases.filter { it.code > installedCode && it.minSdk <= sdk }
-    val newestCode = compatible.maxOfOrNull(KanaRelease::code) ?: return null
+    val newestCode = compatible.maxOfOrNull(KanaRelease::code)
+    if (newestCode == null) {
+        if (pages.any(ReleasePage::malformedStable)) throw UpdateException(UpdateProblem.ReleaseMetadata)
+        return null
+    }
     return compatible.filter { it.code == newestCode }.distinct().singleOrNull()
         ?: throw UpdateException(UpdateProblem.ReleaseMetadata)
 }

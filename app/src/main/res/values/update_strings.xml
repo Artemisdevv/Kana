@@ -38,7 +38,7 @@
     <string name="update_status_installing_description">Waiting for Android’s installer.</string>
     <string name="update_status_failed_description">Tap to review the issue and try again.</string>
     <string name="update_automatic_new">Automatically check for updates</string>
-    <string name="update_automatic_new_summary">Check for new releases periodically</string>
+    <string name="update_automatic_new_summary">Check for new releases when Kana starts</string>
     <string name="update_status_card_title">Update status</string>
     <string name="update_screen_title">Software update</string>
     <string name="update_full_available">A new update is here</string>
