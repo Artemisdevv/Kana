@@ -69,6 +69,7 @@ android {
         }
         create("performance") {
             initWith(buildTypes.getByName("release"))
+            applicationIdSuffix = ".performance"
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
