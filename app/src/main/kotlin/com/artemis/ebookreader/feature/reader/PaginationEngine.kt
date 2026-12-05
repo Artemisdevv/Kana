@@ -19,7 +19,6 @@ import androidx.webkit.WebViewCompat
 import com.artemis.ebookreader.BuildConfig
 import com.artemis.ebookreader.data.library.PaginationCacheDao
 import com.artemis.ebookreader.data.library.decodePageCounts
-import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -64,7 +63,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         val publication: Publication,
         val assetDigest: String,
         val cache: PaginationCacheDao,
-        val fullscreen: Boolean,
+        val fullscreen: () -> Boolean,
     )
 
     private data class Page(val index: Int, val count: Int, val locator: Locator)
@@ -84,7 +83,12 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
     private data class Measurement(val count: Int, val viewport: WebViewport? = null)
     private data class Observation(val page: Page, val viewport: WebViewport)
 
-    private class Run(val layout: Layout, val workerPreferences: EpubPreferences, val useCache: Boolean) {
+    private class Run(
+        val layout: Layout,
+        val workerPreferences: EpubPreferences,
+        val useCache: Boolean,
+        val fullscreen: Boolean,
+    ) {
         val started = now()
         var elapsed: Long? = null
         var status = "Opening independent publication"
@@ -125,17 +129,27 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         publication: Publication,
         assetDigest: String,
         cache: PaginationCacheDao,
-        fullscreen: Boolean,
+        fullscreen: () -> Boolean,
     ) {
         val source = Binding(reader, viewport, preferences, configuration, canStart, openPublication,
             publication, assetDigest, cache, fullscreen)
         binding = source
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val active = run
-            if (active != null && active.layout.viewport != viewport.signature()) {
-                invalidate("Viewport changed")
+            if (active == null) {
+                requestStart()
+            } else if (active.layout.viewport != viewport.signature()) {
+                // Cancellation can remove the worker's view from the viewport's parent.
+                // Let that parent finish laying out its children before invalidating.
+                viewport.post {
+                    if (binding !== source) return@post
+                    val current = run
+                    if (current != null && current.layout.viewport != viewport.signature()) {
+                        invalidate("Viewport changed")
+                    }
+                    requestStart()
+                }
             }
-            if (active == null || active.layout.viewport != viewport.signature()) requestStart()
         }
         layoutListener = listener
         viewport.addOnLayoutChangeListener(listener)
@@ -222,7 +236,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         if (job?.isCompleted == false || !canMeasure(source)) return false
         visibleJob?.cancel()
         val preferences = source.preferences()
-        val active = Run(source.layout(preferences), preferences, useCache)
+        val active = Run(source.layout(preferences), preferences, useCache, source.fullscreen())
         run = active
         job = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) { measure(source, active) }
         job?.start()
@@ -448,28 +462,54 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         if (!active.useCache) return
         val renderer = WebViewCompat.getCurrentWebViewPackage(activity) ?: return
         val configuration = Configuration(activity.resources.configuration)
-        val key = withContext(Dispatchers.Default) {
-            val fingerprint = listOf(
-                // Bump the protocol when Readium, rendering CSS, fonts or layout probes change.
-                "pagination-v2", BuildConfig.VERSION_CODE, Build.FINGERPRINT, renderer.packageName,
-                renderer.versionName, renderer.lastUpdateTime, configuration.locales.toLanguageTags(),
-                Locale.getDefault().toLanguageTag(), configuration.layoutDirection, configuration.uiMode.paginationUiMode(),
-                source.fullscreen, active.layout,
-            ).joinToString("\u0000") + "\u0000" +
-                active.resources.joinToString("\u0000") { it.normalize().toString() }
-            MessageDigest.getInstance("SHA-256").digest(fingerprint.toByteArray())
-                .joinToString("") { "%02x".format(it) }
-        }
+        val identity = PaginationCacheIdentity(
+            protocolVersion = PaginationCacheProtocolVersion,
+            buildFingerprint = Build.FINGERPRINT,
+            rendererPackageName = renderer.packageName,
+            rendererVersionName = renderer.versionName,
+            rendererLastUpdateTime = renderer.lastUpdateTime,
+            locales = configuration.locales.toLanguageTags(),
+            locale = Locale.getDefault().toLanguageTag(),
+            layoutDirection = configuration.layoutDirection,
+            uiMode = configuration.uiMode.paginationUiMode(),
+            fullscreen = active.fullscreen,
+            layout = active.layout.toString(),
+            normalizedResources = active.resources.map { it.normalize().toString() },
+        )
+        val key = withContext(Dispatchers.Default) { identity.key() }
         active.cacheKey = key
-        val encoded = source.cache.read(source.assetDigest, key) ?: return
-        val counts = withContext(Dispatchers.Default) { decodePageCounts(encoded, active.resources.size) }
-        if (counts == null) {
-            source.cache.discard(source.assetDigest, key, encoded)
-            return
+        // v1.2.0 (version code 6) stored maps with the application version in the key.
+        // Probe that exact legacy key; the canonical identity still includes every current
+        // pagination compatibility input and is always preferred.
+        val legacyKey = identity.legacyKey(LegacyPaginationCacheApplicationVersionCode)
+        val canonical = source.cache.read(source.assetDigest, key)
+        val canonicalCounts = canonical?.let {
+            withContext(Dispatchers.Default) { decodePageCounts(it, active.resources.size) }
         }
-        active.cachedPrefix = encoded
-        active.resumedResources = counts.size
-        active.measurements.addAll(counts.map { Measurement(it) })
+        if (canonical != null && canonicalCounts == null) source.cache.discard(source.assetDigest, key, canonical)
+        val (storedKey, encoded, counts) = if (canonicalCounts != null) {
+            Triple(key, checkNotNull(canonical), canonicalCounts)
+        } else {
+            val legacy = source.cache.read(source.assetDigest, legacyKey) ?: return
+            val legacyCounts = withContext(Dispatchers.Default) {
+                decodePageCounts(legacy, active.resources.size)
+            }
+            if (legacyCounts == null) {
+                source.cache.discard(source.assetDigest, legacyKey, legacy)
+                return
+            }
+            Triple(legacyKey, legacy, legacyCounts)
+        }
+        val reusablePrefix = checkNotNull(encoded)
+        val reusableCounts = checkNotNull(counts)
+        if (storedKey != key) {
+            // Preserve maps produced by this app version before VERSION_CODE left the key.
+            // The exact legacy fingerprint still includes protocol and every rendering input.
+            source.cache.append(source.assetDigest, key, "", reusablePrefix)
+        }
+        active.cachedPrefix = reusablePrefix
+        active.resumedResources = reusableCounts.size
+        active.measurements.addAll(reusableCounts.map { Measurement(it) })
     }
 
     private suspend fun savePrefix(source: Binding, active: Run, count: Int) {
@@ -659,6 +699,9 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
 
     companion object {
         internal const val WorkerTag = "pagination-worker"
+        // Increment only when a rendering or measurement change can alter page counts for
+        // identical remaining identity inputs (Readium/CSS/fonts/native count/probe semantics).
+        private const val PaginationCacheProtocolVersion = "pagination-v2"
         private const val ReaderIdleWindow = 850L
         private const val Tag = "KanaPagination"
         private val PackageBase = checkNotNull(AbsoluteUrl("https://readium_package/"))
