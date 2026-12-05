@@ -24,6 +24,11 @@ In Kana, use **Settings → Updates → Check for updates** to look for a newer 
 
 See the [changelog](CHANGELOG.md) for what changed in each documented version.
 
+> [!IMPORTANT]
+> **Kana v1.2.0 and v1.2.1 users must update manually.** The built-in updater may crash. Download the [v1.2.2 APK](https://github.com/Artemisdevv/Kana/releases/download/v1.2.2/Kana-v1.2.2-vc8-minsdk24-release.apk) directly from GitHub and install it over your existing Kana installation.
+>
+> **Do not uninstall Kana or clear its data.** Installing over your existing installation preserves your library, reading progress and preferences.
+
 ## Screenshots
 
 <p align="center">
