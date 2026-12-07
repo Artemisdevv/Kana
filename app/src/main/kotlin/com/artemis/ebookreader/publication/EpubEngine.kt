@@ -25,7 +25,7 @@ import org.readium.r2.shared.util.use
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.epub.EpubParser
 
-internal enum class BookProblem { Unsupported, Corrupt, Protected, TooLarge, Unreadable, Missing }
+internal enum class BookProblem { Unsupported, Corrupt, Protected, TooLarge, Unreadable, Missing, PdfCorrupt, PdfPassword }
 
 internal class BookFailure(val problem: BookProblem) : IOException(problem.name)
 
