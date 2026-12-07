@@ -26,6 +26,7 @@ import com.artemis.ebookreader.publication.BookProblem
 import com.artemis.ebookreader.publication.EpubEngine
 import com.artemis.ebookreader.publication.SavedLocation
 import com.artemis.ebookreader.publication.bookmarkKey
+import com.artemis.ebookreader.publication.bookmarkPoint
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -33,14 +34,14 @@ import java.io.OutputStream
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -72,6 +73,47 @@ internal class OpenBook(
 }
 
 internal data class ResolvedBookmark(val record: Bookmark, val location: SavedLocation)
+internal data class PassageList<T>(val entries: List<T>, val unavailable: Int)
+
+private val BookmarkPathStep = Regex(""":nth-child\((\d+)\)""")
+
+private fun ResolvedBookmark.documentOrder(): List<Int>? {
+    val point = location.bookmarkPoint ?: return null
+    val selectors = point.cssSelector.split(" > ")
+    if (selectors.first() != "body") return null
+    val path = selectors.drop(1).map {
+        BookmarkPathStep.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+    }
+    return path + listOf(0, point.textNodeIndex, point.charOffset ?: 0)
+}
+
+private fun List<Int>.compareDocumentOrder(other: List<Int>): Int {
+    for (index in 0 until minOf(size, other.size)) {
+        val comparison = this[index].compareTo(other[index])
+        if (comparison != 0) return comparison
+    }
+    return size.compareTo(other.size)
+}
+
+private fun List<ResolvedBookmark>.inBookmarkOrder(): List<ResolvedBookmark> {
+    // Compare DOM points only within the same document. Leave older progression-only
+    // bookmarks in their existing slots, since their offsets cannot be compared to text.
+    val groups = indices.groupBy { this[it].location.locator.href.removeFragment().normalize() }
+    val ordered = toMutableList()
+    for (indices in groups.values) {
+        val anchored = indices.mapNotNull { index -> this[index].documentOrder()?.let { index to it } }
+        val offsets = anchored.associate { (index, _) ->
+            index to (this[index].location.reflowAnchor?.locations?.get("kanaTextOffset") as? Number)?.toInt()
+        }
+        val documentOrder = if (offsets.values.all { it != null }) {
+            anchored.sortedBy { offsets[it.first] }
+        } else {
+            anchored.sortedWith { left, right -> left.second.compareDocumentOrder(right.second) }
+        }
+        anchored.zip(documentOrder).forEach { (slot, bookmark) -> ordered[slot.first] = this[bookmark.first] }
+    }
+    return ordered
+}
 
 internal class LibraryRepository(
     private val context: Context,
@@ -122,11 +164,14 @@ internal class LibraryRepository(
         }
     }.flowOn(Dispatchers.Default)
 
-    fun bookmarks(book: Book) = dao.bookmarks(book.bookId).map { rows ->
-        rows.mapNotNull { row ->
+    fun bookmarks(book: Book) = bookmarkPassages(book).map { it.entries }
+
+    fun bookmarkPassages(book: Book) = dao.bookmarks(book.bookId).map { rows ->
+        val entries = rows.mapNotNull { row ->
             SavedLocation.decode(row.locator, book.assetSha256)?.let { ResolvedBookmark(row, it) }
         }
-    }
+        PassageList(entries.inBookmarkOrder(), rows.size - entries.size)
+    }.flowOn(Dispatchers.Default)
 
     suspend fun saveBookmark(
         book: Book,
@@ -165,8 +210,13 @@ internal class LibraryRepository(
 
     suspend fun restoreBookmarkWithResult(bookmark: Bookmark): BookmarkSaveResult = dao.saveBookmark(bookmark)
 
-    fun highlights(bookId: String) = dao.highlights(bookId)
-        .map { rows -> rows.mapNotNull(Highlight::resolve) }
+    fun highlights(bookId: String) = highlightPassages(bookId).map { it.entries }
+
+    fun highlightPassages(bookId: String) = dao.highlights(bookId)
+        .map { rows ->
+            val entries = rows.mapNotNull(Highlight::resolve)
+            PassageList(entries, rows.size - entries.size)
+        }
         .flowOn(Dispatchers.Default)
 
     /** Returns true when the transaction inserts a highlight or changes its color. */
@@ -182,7 +232,7 @@ internal class LibraryRepository(
             UUID.randomUUID().toString(), bookId, locator.highlightRangeKey(), locator.toJSON().toString(),
             text, chapter?.takeUnless(String::isBlank), color.key, note?.let(::validatedNote), now, now,
             spineIndex, locator.locations.progression?.takeIf { it in 0.0..1.0 },
-        ))
+        ), legacyKey = locator.highlightQuoteKey().takeIf { locator.locations["kanaUniqueQuote"] == true })
     }
 
     suspend fun setHighlightColor(bookId: String, id: String, color: HighlightColor): Boolean =
@@ -190,6 +240,9 @@ internal class LibraryRepository(
 
     suspend fun setHighlightNote(bookId: String, id: String, note: String?): Boolean =
         dao.setHighlightNote(bookId, id, note?.let(::validatedNote), System.currentTimeMillis()) != 0
+
+    suspend fun saveHighlightNote(bookId: String, id: String, note: String?): Boolean =
+        dao.saveHighlightNote(bookId, id, note?.let(::validatedNote), System.currentTimeMillis())
 
     suspend fun removeHighlight(bookId: String, id: String) = dao.removeHighlight(bookId, id)
 

@@ -28,10 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -170,17 +167,20 @@ internal fun ReaderHighlightMenu(
 internal fun ReaderNoteEditor(
     passage: String,
     chapter: String?,
-    note: String?,
+    editing: Boolean,
+    value: String,
+    onValueChange: (String) -> Unit,
+    saving: Boolean,
+    saveFailed: Boolean,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
     onRemoveNote: (() -> Unit)?,
 ) {
-    var value by remember { mutableStateOf(note.orEmpty()) }
     val valid = value.isNotBlank() && value.trim().length <= MaxNoteLength
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        title = { ReaderPopupTitle(if (note == null) R.string.highlight_add_note else R.string.highlight_edit_note) },
+        title = { ReaderPopupTitle(if (editing) R.string.highlight_edit_note else R.string.highlight_add_note) },
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -190,7 +190,8 @@ internal fun ReaderNoteEditor(
                 Text(passage, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
                 OutlinedTextField(
                     value = value,
-                    onValueChange = { value = it },
+                    onValueChange = onValueChange,
+                    enabled = !saving,
                     label = { Text(stringResource(R.string.highlight_note)) },
                     minLines = 3,
                     maxLines = 7,
@@ -198,15 +199,19 @@ internal fun ReaderNoteEditor(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (value.trim().length > MaxNoteLength) Text(stringResource(R.string.highlight_note_too_long))
+                if (saveFailed) {
+                    Text(stringResource(R.string.saved_note_write_error), color = MaterialTheme.colorScheme.error)
+                }
                 if (onRemoveNote != null) {
                     TextButton(
                         onClick = onRemoveNote,
+                        enabled = !saving,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
                     ) { Text(stringResource(R.string.highlight_remove_note)) }
                 }
             }
         },
-        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.library_cancel)) } },
-        confirmButton = { TextButton(onClick = { onSave(value.trim()) }, enabled = valid) { Text(stringResource(R.string.highlight_save_note)) } },
+        dismissButton = { TextButton(onDismiss, enabled = !saving) { Text(stringResource(R.string.library_cancel)) } },
+        confirmButton = { TextButton(onClick = { onSave(value.trim()) }, enabled = valid && !saving) { Text(stringResource(R.string.highlight_save_note)) } },
     )
 }

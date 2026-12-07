@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import android.util.LruCache
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -28,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -50,6 +52,8 @@ import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.data.ReadError
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalReadiumApi::class)
 internal class PaginationEngine(private val activity: ReaderActivity) {
@@ -82,6 +86,22 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
     )
     private data class Measurement(val count: Int, val viewport: WebViewport? = null)
     private data class Observation(val page: Page, val viewport: WebViewport)
+    private data class ResourceGeometry(val page: Page, val sample: Sample, val url: AbsoluteUrl)
+
+    private class Worker(val navigator: EpubNavigatorFragment, val baseUrl: AbsoluteUrl, val events: WorkerEvents)
+    private class WorkerEvents : EpubNavigatorFragment.PaginationListener, EpubNavigatorFragment.Listener {
+        val callbacks = MutableStateFlow<Callback?>(null)
+        var sequence = 0L
+        var failed: Url? = null
+
+        override fun onPageChanged(pageIndex: Int, totalPages: Int, locator: Locator) {
+            callbacks.value = Callback(++sequence, Page(pageIndex, totalPages, locator))
+        }
+
+        override fun shouldFollowInternalLink(link: Link, context: HyperlinkNavigator.LinkContext?) = false
+        override fun onExternalLinkActivated(url: AbsoluteUrl) = Unit
+        override fun onResourceLoadFailed(href: Url, error: ReadError) { failed = href }
+    }
 
     private class Run(
         val layout: Layout,
@@ -105,6 +125,18 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         var offsets: LongArray? = null
         var acceptingVisible = true
         var failed = false
+        // This run already embodies the content digest and complete pagination inputs.
+        val passageOrdinals = object : LruCache<PassagePageAnchor, Int>(512 * 1024) {
+            override fun sizeOf(key: PassagePageAnchor, value: Int): Int {
+                return 256 + 2 * (key.textLength + key.href.toString().length +
+                    (key.range?.start?.cssSelector?.length ?: 0) + (key.range?.end?.cssSelector?.length ?: 0))
+            }
+        }
+        // Pin the current window so long quotes cannot evict one another while
+        // the dialog is still asking for them.
+        val requestedOrdinals = mutableMapOf<PassagePageAnchor, Int>()
+        fun passageOrdinal(anchor: PassagePageAnchor) = requestedOrdinals[anchor] ?: passageOrdinals.get(anchor)
+        var passageMapMismatch = false
     }
 
     private var binding: Binding? = null
@@ -118,6 +150,11 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
     private var lastNavigationAt = 0L
     private var layoutListener: View.OnLayoutChangeListener? = null
     private var settingsJob: Job? = null
+    private var passageJob: Job? = null
+    private val passageDemand = MutableStateFlow(emptyList<PassagePageAnchor>())
+    private val passageRequests get() = passageDemand.value
+    private val passagePages = MutableStateFlow<Map<PassagePageAnchor, Long>>(emptyMap())
+    val savedPassagePages = passagePages.asStateFlow()
 
     fun bind(
         reader: EpubNavigatorFragment,
@@ -139,6 +176,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             if (active == null) {
                 requestStart()
             } else if (active.layout.viewport != viewport.signature()) {
+                publishPassagePages()
                 // Cancellation can remove the worker's view from the viewport's parent.
                 // Let that parent finish laying out its children before invalidating.
                 viewport.post {
@@ -219,6 +257,8 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             if (active?.offsets != null && canMeasure(source) && sameInputs(source, active)) {
                 active.acceptingVisible = true
                 lastPage?.let { validateVisible(source, active, it) }
+                publishPassagePages()
+                requestPassageResolution()
             } else if (active?.acceptingVisible != true || !sameInputs(source, active)) {
                 start()
             }
@@ -235,10 +275,16 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         val source = binding ?: return false
         if (job?.isCompleted == false || !canMeasure(source)) return false
         visibleJob?.cancel()
+        val previousPassageJob = passageJob
+        previousPassageJob?.cancel()
         val preferences = source.preferences()
         val active = Run(source.layout(preferences), preferences, useCache, source.fullscreen())
         run = active
-        job = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) { measure(source, active) }
+        job = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            previousPassageJob?.join()
+            measure(source, active)
+        }
+        publishPassagePages()
         job?.start()
         onUpdate?.invoke()
         return true
@@ -250,6 +296,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
 
     fun onPage(index: Int, count: Int, locator: Locator) {
         if (BuildConfig.DEBUG) onNativePage?.invoke(index, count, locator)
+        val active = run
         if (count < 1 || index !in 0 until count) {
             lastPage = null
             visibleJob?.cancel()
@@ -265,7 +312,8 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         }
         lastPage = page
         val source = binding ?: return
-        val active = run ?: return requestStart()
+        if (active == null) return requestStart()
+        if (passageRequests.isNotEmpty()) publishPassagePages()
         if (canMeasure(source) && matches(source, active)) validateVisible(source, active, page)
     }
 
@@ -293,6 +341,7 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             active.latest = observation
             active.visible[index] = observation
             compare(source, active, index)
+            requestPassageResolution()
             onUpdate?.invoke()
         }
     }
@@ -308,11 +357,13 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         startJob?.cancel()
         startJob = null
         visibleJob?.cancel()
+        passageJob?.cancel()
         run?.let {
             it.acceptingVisible = false
             it.latest = null
         }
         job?.cancel(CancellationException(reason))
+        publishPassagePages()
         onUpdate?.invoke()
     }
 
@@ -327,13 +378,13 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
         layoutListener?.let { binding?.viewport?.removeOnLayoutChangeListener(it) }
         settingsJob?.cancel()
         binding = null
+        passageDemand.value = emptyList()
         onUpdate = null
         onNativePage = null
         detach()
     }
 
     private suspend fun measure(source: Binding, active: Run) {
-        var publication: Publication? = null
         try {
             val spine = source.publication.readingOrder
             active.resources = spine.map { it.url().removeFragment() }
@@ -351,83 +402,40 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
                 finishMap(active, "Cache hit")
                 return
             }
-            awaitReaderIdle(active)
-            check(matches(source, active)) { "Visible layout changed before opening worker publication" }
-            publication = source.open()
-            check(publication.readingOrder.map { it.url().removeFragment() } == active.resources) {
-                "Worker reading order differs from the visible publication"
-            }
-            check(matches(source, active)) { "Visible layout changed while opening publication" }
-            val callbacks = MutableStateFlow<Callback?>(null)
-            var sequence = 0L
-            var failed: Url? = null
-            val factory = EpubNavigatorFactory(publication).createFragmentFactory(
-                initialLocator = publication.locatorFromLink(spine[active.measurements.size]),
-                initialPreferences = active.workerPreferences,
-                configuration = source.configuration(),
-                listener = object : EpubNavigatorFragment.Listener {
-                    override fun shouldFollowInternalLink(link: Link, context: HyperlinkNavigator.LinkContext?) = false
-                    override fun onExternalLinkActivated(url: AbsoluteUrl) = Unit
-                    override fun onResourceLoadFailed(href: Url, error: ReadError) { failed = href }
-                },
-                paginationListener = object : EpubNavigatorFragment.PaginationListener {
-                    override fun onPageChanged(pageIndex: Int, totalPages: Int, locator: Locator) {
-                        callbacks.value = Callback(++sequence, Page(pageIndex, totalPages, locator))
+            withWorker(source, active, active.measurements.size) { worker ->
+                for (index in active.measurements.size until spine.size) {
+                    awaitReaderIdle(active)
+                    coroutineContext.ensureActive()
+                    check(matches(source, active, worker.navigator)) { "Effective layout changed or differs" }
+                    active.status = "Measuring"
+                    val rendered = measureResource(worker, spine[index], active.resources[index], 15_000)
+                    check(matches(source, active, worker.navigator)) { "Layout changed before accepting count" }
+                    active.measurements += Measurement(rendered.page.count, rendered.sample.viewport)
+                    if (active.measurements.size == 1) lastPage?.let { validateVisible(source, active, it) }
+                    compare(source, active, index)
+                    coroutineContext.ensureActive()
+                    if (index < spine.lastIndex) savePrefix(source, active, rendered.page.count)
+                    onUpdate?.invoke()
+
+                    // The renderer is already on this document. Optional anchor checks
+                    // must never hold up the count run on an error or a slow probe.
+                    if (passageRequests.isNotEmpty()) {
+                        val anchors = pendingPassages(active, index)
+                        if (anchors.isNotEmpty()) try {
+                            withTimeoutOrNull(250) { resolvePassageBatch(source, active, worker, rendered, anchors) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            if (BuildConfig.DEBUG) Log.w(Tag, "Could not check saved passages during pagination", failure)
+                        }
                     }
-                },
-            )
-            val navigator = factory.instantiate(activity.classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
-            awaitReaderIdle(active)
-            check(matches(source, active)) { "Visible layout changed before attaching worker" }
-            attach(source, navigator)
-            for (index in active.measurements.size until spine.size) {
-                val link = spine[index]
-                awaitReaderIdle(active)
-                coroutineContext.ensureActive()
-                check(matches(source, active, navigator)) {
-                    "Effective layout changed or differs"
                 }
-                active.status = "Measuring"
-                val href = active.resources[index]
-                val served = (publication.baseUrl ?: PackageBase).resolve(href)
-                var stage = "waiting for the initial callback"
-                val result = withTimeoutOrNull(15_000) {
-                    val beforeGo = sequence
-                    check(navigator.go(link, animated = false)) { "Readium rejected resource" }
-                    callbacks.awaitPage(beforeGo, href)
-                    while (true) {
-                        stage = "waiting for assets and layout to settle"
-                        val stable = settle(navigator, served, strictAssets = true)
-                        stage = "waiting for the WebView visual checkpoint"
-                        visualCheckpoint(stable.view)
-                        val painted = sample(navigator, served) ?: continue
-                        if (!sameLayout(stable, painted) || painted.pending != 0 || painted.failed != 0) continue
-                        stage = "refreshing the native page count"
-                        val beforeRefresh = sequence
-                        check(navigator.go(link, animated = false)) { "Readium rejected count refresh" }
-                        val page = callbacks.awaitPage(beforeRefresh, href)
-                        val after = sample(navigator, served) ?: continue
-                        if (!sameLayout(painted, after) || after.pending != 0 || after.failed != 0) continue
-                        check(page.index in 0 until page.count) { "Invalid native page index/count" }
-                        return@withTimeoutOrNull Measurement(page.count, after.viewport)
-                    }
-                    @Suppress("UNREACHABLE_CODE")
-                    error("Unreachable")
-                } ?: error("Resource ${index + 1} timed out while $stage")
-                check(failed == null) { "Readium reported a resource load failure: $failed" }
-                check(matches(source, active, navigator)) { "Layout changed before accepting count" }
-                active.measurements += result
-                if (active.measurements.size == 1) lastPage?.let { validateVisible(source, active, it) }
-                compare(source, active, index)
-                coroutineContext.ensureActive()
-                if (index < spine.lastIndex) savePrefix(source, active, result.count)
-                onUpdate?.invoke()
+                check(worker.events.failed == null) { "Readium reported a resource load failure: ${worker.events.failed}" }
+                check(matches(source, active)) { "Visible layout changed before completing map" }
+                savePrefix(source, active, active.measurements.last().count)
+                check(matches(source, active, worker.navigator)) { "Layout changed before publishing map" }
+                finishMap(active, "Worker complete")
             }
-            check(failed == null) { "Readium reported a resource load failure: $failed" }
-            check(matches(source, active)) { "Visible layout changed before completing map" }
-            savePrefix(source, active, active.measurements.last().count)
-            check(matches(source, active, navigator)) { "Layout changed before publishing map" }
-            finishMap(active, "Worker complete")
         } catch (cancelled: CancellationException) {
             active.status = "Cancelled: ${cancelled.message}"
             throw cancelled
@@ -437,17 +445,230 @@ internal class PaginationEngine(private val activity: ReaderActivity) {
             active.status = "Failed: ${failure.message}"
             if (BuildConfig.DEBUG) Log.w(Tag, active.status, failure)
         } finally {
+            active.elapsed = now() - active.started
+            if (run === active) {
+                publishPassagePages()
+                requestPassageResolution()
+                onUpdate?.invoke()
+            }
+        }
+    }
+
+    private suspend fun withWorker(source: Binding, active: Run, first: Int, block: suspend (Worker) -> Unit) {
+        awaitReaderIdle(active)
+        check(matches(source, active)) { "Visible layout changed before opening worker publication" }
+        val publication = source.open()
+        try {
+            check(publication.readingOrder.map { it.url().removeFragment() } == active.resources) {
+                "Worker reading order differs from the visible publication"
+            }
+            val events = WorkerEvents()
+            val initial = source.publication.readingOrder[first]
+            val factory = EpubNavigatorFactory(publication).createFragmentFactory(
+                initialLocator = publication.locatorFromLink(initial),
+                initialPreferences = active.workerPreferences,
+                configuration = source.configuration(),
+                listener = events,
+                paginationListener = events,
+            )
+            val navigator = factory.instantiate(activity.classLoader, EpubNavigatorFragment::class.java.name) as EpubNavigatorFragment
+            awaitReaderIdle(active)
+            check(matches(source, active)) { "Visible layout changed before attaching worker" }
+            attach(source, navigator)
+            block(Worker(navigator, publication.baseUrl ?: PackageBase, events))
+        } finally {
             try {
                 detach()
             } finally {
-                try {
-                    publication?.close()
-                } finally {
-                    active.elapsed = now() - active.started
-                    if (run === active) onUpdate?.invoke()
+                publication.close()
+            }
+        }
+    }
+
+    private suspend fun measureResource(worker: Worker, link: Link, href: Url, timeout: Long): ResourceGeometry {
+        val navigator = worker.navigator
+        val events = worker.events
+        val served = worker.baseUrl.resolve(href)
+        var stage = "waiting for the initial callback"
+        val result = withTimeoutOrNull(timeout) {
+            val beforeGo = events.sequence
+            check(navigator.go(link, animated = false)) { "Readium rejected resource" }
+            events.callbacks.awaitPage(beforeGo, href)
+            while (true) {
+                stage = "waiting for assets and layout to settle"
+                val stable = settle(navigator, served, strictAssets = true)
+                stage = "waiting for the WebView visual checkpoint"
+                visualCheckpoint(stable.view)
+                val painted = sample(navigator, served) ?: continue
+                if (!sameLayout(stable, painted) || painted.pending != 0 || painted.failed != 0) continue
+                stage = "refreshing the native page count"
+                val beforeRefresh = events.sequence
+                check(navigator.go(link, animated = false)) { "Readium rejected count refresh" }
+                val page = events.callbacks.awaitPage(beforeRefresh, href)
+                val after = sample(navigator, served) ?: continue
+                if (!sameLayout(painted, after) || after.pending != 0 || after.failed != 0) continue
+                check(page.index in 0 until page.count) { "Invalid native page index/count" }
+                return@withTimeoutOrNull ResourceGeometry(page, after, served)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            error("Unreachable")
+        } ?: error("Resource $href timed out while $stage")
+        check(events.failed == null) { "Readium reported a resource load failure: ${events.failed}" }
+        return result
+    }
+
+    fun requestSavedPassagePages(anchors: List<PassagePageAnchor>) {
+        passageDemand.value = anchors.asSequence().distinct().take(24).toList()
+        run?.requestedOrdinals?.keys?.retainAll(passageRequests.toSet())
+        publishPassagePages()
+        if (passageRequests.isEmpty()) passageJob?.cancel()
+        else requestPassageResolution()
+    }
+
+    private fun publishPassagePages() {
+        val source = binding
+        val active = run
+        val offsets = active?.offsets
+        passagePages.value = if (source == null || active == null || offsets == null ||
+            active.passageMapMismatch || visibleCountMismatch(active) || !matches(source, active)
+        ) emptyMap() else buildMap {
+            for (anchor in passageRequests) {
+                val slot = active.indexOf(anchor.href)
+                val ordinal = active.passageOrdinal(anchor) ?: continue
+                active.requestedOrdinals[anchor] = ordinal
+                if (slot >= 0 && ordinal > 0) put(anchor, offsets[slot] + ordinal)
+            }
+        }
+    }
+
+    private fun visibleCountMismatch(active: Run): Boolean {
+        val page = lastPage ?: return false
+        val measured = active.measurements.getOrNull(active.indexOf(page.locator.href)) ?: return false
+        return measured.count != page.count
+    }
+
+    private fun pendingPassages(active: Run, index: Int): List<PassagePageAnchor> = buildList {
+        var characters = 0
+        for (anchor in passageRequests) {
+            if (active.indexOf(anchor.href) != index || active.passageOrdinal(anchor) != null) continue
+            if (isNotEmpty() && characters + anchor.textLength > 64 * 1024) break
+            characters += anchor.textLength
+            add(anchor)
+        }
+    }
+
+    private fun nextPassageResource(active: Run): Int? = passageRequests.firstNotNullOfOrNull { anchor ->
+        active.indexOf(anchor.href).takeIf { it >= 0 && active.passageOrdinal(anchor) == null }
+    }
+
+    private fun requestPassageResolution() {
+        val source = binding ?: return
+        val active = run ?: return
+        if (passageJob?.isCompleted == false || active.offsets == null || active.passageMapMismatch ||
+            !matches(source, active) || nextPassageResource(active) == null
+        ) return
+        val counting = job
+        val resolving = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            var retry = true
+            try {
+                counting?.join()
+                val first = nextPassageResource(active) ?: return@launch
+                if (!canMeasure(source) || !matches(source, active)) {
+                    retry = false
+                    return@launch
+                }
+                withWorker(source, active, first) { worker ->
+                    var currentResource = -1
+                    var rendered: ResourceGeometry? = null
+                    while (matches(source, active, worker.navigator)) {
+                        val index = nextPassageResource(active)
+                        if (index == null) {
+                            // Briefly reuse the loaded resource as another list window arrives.
+                            val previous = passageRequests
+                            withTimeoutOrNull(350) { passageDemand.first { it != previous } } ?: break
+                            continue
+                        }
+                        awaitReaderIdle(active)
+                        coroutineContext.ensureActive()
+                        val anchors = pendingPassages(active, index)
+                        if (anchors.isEmpty()) continue
+                        if (index != currentResource || rendered == null) {
+                            worker.events.failed = null
+                            rendered = try {
+                                measureResource(worker, source.publication.readingOrder[index], active.resources[index], 5_000)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                if (BuildConfig.DEBUG) Log.w(Tag, "Could not measure saved passages in resource $index", failure)
+                                null
+                            }
+                            currentResource = index
+                        }
+                        val geometry = rendered
+                        if (geometry != null && geometry.page.count != active.measurements[index].count) {
+                            // A stale count can also affect the offsets of later resources.
+                            active.passageMapMismatch = true
+                            break
+                        }
+                        val measured = geometry != null && withTimeoutOrNull(800) {
+                            resolvePassageBatch(source, active, worker, geometry, anchors)
+                        } == true
+                        if (!measured) {
+                            anchors.forEach { rememberPassageOrdinal(active, it, 0) }
+                            rendered = null
+                        }
+                        publishPassagePages()
+                        yield()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                retry = false
+                if (BuildConfig.DEBUG) Log.w(Tag, "Could not open saved passage renderer", failure)
+            } finally {
+                passageJob = null
+                if (run === active) {
+                    publishPassagePages()
+                    if (retry) requestPassageResolution()
                 }
             }
         }
+        passageJob = resolving
+        resolving.start()
+    }
+
+    private suspend fun resolvePassageBatch(
+        source: Binding,
+        active: Run,
+        worker: Worker,
+        geometry: ResourceGeometry,
+        anchors: List<PassagePageAnchor>,
+    ): Boolean {
+        val before = geometry.sample
+        val viewport = before.viewport
+        val origin = before.view.scrollX
+        val rtl = active.layout.settings.readingProgression == ReadingProgression.RTL
+        // Readium's native page index uses this physical viewport and scroll origin.
+        if (viewport.dpr <= 0 || (origin.toDouble() / viewport.width).roundToInt() != geometry.page.index) return false
+        val glyphs = worker.navigator.passageGlyphPositions(geometry.url, anchors, viewport.width / viewport.dpr) ?: return false
+        val after = sample(worker.navigator, geometry.url) ?: return false
+        if (!sameLayout(before, after) || after.pending != 0 || after.failed != 0 || after.view.scrollX != origin ||
+            !matches(source, active, worker.navigator)
+        ) return false
+        for ((anchor, glyph) in anchors.zip(glyphs)) {
+            val physicalPage = glyph?.let { floor((origin + it * viewport.dpr) / viewport.width).toInt() }
+            val ordinal = physicalPage?.takeIf { it in 0 until geometry.page.count }?.let {
+                if (rtl) geometry.page.count - it else it + 1
+            }
+            rememberPassageOrdinal(active, anchor, ordinal ?: 0)
+        }
+        return true
+    }
+
+    private fun rememberPassageOrdinal(active: Run, anchor: PassagePageAnchor, ordinal: Int) {
+        active.passageOrdinals.put(anchor, ordinal)
+        if (anchor in passageRequests) active.requestedOrdinals[anchor] = ordinal
     }
 
     private suspend fun awaitReaderIdle(active: Run) {

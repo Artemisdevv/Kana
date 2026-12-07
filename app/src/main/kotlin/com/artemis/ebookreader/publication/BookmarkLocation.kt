@@ -29,5 +29,7 @@ internal fun Locator.matchesBookmarkFallback(saved: Locator): Boolean {
     val fragments = listOfNotNull(href.fragment) + locations.fragments
     val savedFragments = listOfNotNull(saved.href.fragment) + saved.locations.fragments
     if (fragments.isNotEmpty() || savedFragments.isNotEmpty()) return fragments == savedFragments
-    return locations.position == saved.locations.position
+    return locations.position?.let { it == saved.locations.position } ?: (
+        locations.progression == null && saved.locations.progression == null
+    )
 }

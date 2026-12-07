@@ -94,6 +94,7 @@ internal fun ReaderTopControls(
     title: String,
     chapterTitle: String?,
     bookmarked: Boolean,
+    severalBookmarksVisible: Boolean,
     canToggleBookmark: Boolean,
     onToggleBookmark: () -> Unit,
     onBack: () -> Unit,
@@ -122,7 +123,11 @@ internal fun ReaderTopControls(
             ) {
                 Icon(
                     painterResource(if (bookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark_outline),
-                    stringResource(if (bookmarked) R.string.reader_bookmark_remove else R.string.reader_bookmark_add),
+                    stringResource(when {
+                        severalBookmarksVisible -> R.string.reader_bookmarks_manage_visible
+                        bookmarked -> R.string.reader_bookmark_remove
+                        else -> R.string.reader_bookmark_add
+                    }),
                 )
             }
         }

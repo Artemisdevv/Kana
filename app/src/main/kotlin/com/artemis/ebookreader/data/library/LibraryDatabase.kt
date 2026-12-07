@@ -253,14 +253,21 @@ internal abstract class LibraryDao {
     abstract suspend fun deleteHighlight(bookId: String, id: String): Int
 
     @Transaction
-    open suspend fun saveHighlight(candidate: Highlight): Boolean {
-        if (insertHighlight(candidate) != -1L) return true
-        val existing = checkNotNull(highlightAt(candidate.bookId, candidate.rangeKey))
+    open suspend fun saveHighlight(candidate: Highlight, legacyKey: String? = null): Boolean {
+        val legacy = legacyKey?.let { highlightAt(candidate.bookId, it) }
+        if (legacy == null && insertHighlight(candidate) != -1L) return true
+        val existing = checkNotNull(highlightAt(candidate.bookId, candidate.rangeKey) ?: legacy)
         if (candidate.note != null) {
             setHighlightNote(existing.bookId, existing.highlightId, candidate.note, candidate.modifiedAt)
             return false
         }
         return setHighlightColor(existing.bookId, existing.highlightId, candidate.colorKey, candidate.modifiedAt) != 0
+    }
+
+    @Transaction
+    open suspend fun saveHighlightNote(bookId: String, id: String, note: String?, now: Long): Boolean {
+        if (setHighlightNote(bookId, id, note, now) != 0) return true
+        return highlight(bookId, id)?.let { it.note == note } == true
     }
 
     @Transaction

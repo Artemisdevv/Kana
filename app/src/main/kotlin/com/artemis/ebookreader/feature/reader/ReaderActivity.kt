@@ -43,6 +43,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ import com.artemis.ebookreader.data.library.OpenBook
 import com.artemis.ebookreader.data.library.Highlight
 import com.artemis.ebookreader.data.library.HighlightColor
 import com.artemis.ebookreader.data.library.MaxHighlightLength
+import com.artemis.ebookreader.data.library.MaxNoteLength
 import com.artemis.ebookreader.data.library.SavedHighlight
 import com.artemis.ebookreader.data.library.ResolvedBookmark
 import com.artemis.ebookreader.data.preferences.ReaderAppearance
@@ -92,6 +94,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -100,6 +103,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import org.json.JSONObject
 import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.DecorableNavigator
 import org.readium.r2.navigator.Decoration
@@ -126,7 +130,13 @@ import kotlin.math.abs
 
 private data class SelectionMenu(val session: ReaderSelectionSession, val anchor: ReaderPopupAnchor)
 private data class HighlightMenu(val id: String, val anchor: ReaderPopupAnchor)
-private data class NoteDraft(val locator: Locator, val chapter: String?, val spineIndex: Int, val existing: SavedHighlight? = null)
+private data class NoteDraft(
+    val locator: Locator,
+    val chapter: String?,
+    val spineIndex: Int,
+    val highlightId: String? = null,
+    val originalNote: String? = null,
+)
 
 @OptIn(ExperimentalReadiumApi::class)
 internal class ReaderActivity : FragmentActivity() {
@@ -153,6 +163,12 @@ internal class ReaderActivity : FragmentActivity() {
     private var highlightMenu by mutableStateOf<HighlightMenu?>(null)
     private var savedHighlights by mutableStateOf<List<SavedHighlight>?>(null)
     private var noteDraft by mutableStateOf<NoteDraft?>(null)
+    private var noteInput by mutableStateOf("")
+    private var noteWriteFailed by mutableStateOf(false)
+    private var highlightWritePending by mutableStateOf(false)
+    private var highlightLoadFailed by mutableStateOf(false)
+    private var unavailableHighlights by mutableStateOf(0)
+    private val highlightReload = MutableStateFlow(0)
     private var highlightRemoval by mutableStateOf<SavedHighlight?>(null)
     private val passageBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -176,7 +192,12 @@ internal class ReaderActivity : FragmentActivity() {
     private var showChapters by mutableStateOf(false)
     private var showBookmarks by mutableStateOf(false)
     private var bookmarks by mutableStateOf<List<ResolvedBookmark>?>(null)
-    private var bookmarkAtLocation by mutableStateOf<ResolvedBookmark?>(null)
+    private var bookmarksAtLocation by mutableStateOf(emptyList<ResolvedBookmark>())
+    private var matchingBookmarkIds by mutableStateOf<Set<String>?>(null)
+    private var bookmarkLoadFailed by mutableStateOf(false)
+    private var unavailableBookmarks by mutableStateOf(0)
+    private val bookmarkReload = MutableStateFlow(0)
+    private var passageJump by mutableStateOf<Job?>(null)
     private var bookmarkMatchReady by mutableStateOf(false)
     private var bookmarkMatchJob: Job? = null
     private var bookmarkWritePending by mutableStateOf(false)
@@ -309,7 +330,8 @@ internal class ReaderActivity : FragmentActivity() {
                         visibility = topControlsVisibility,
                         title = bookTitle,
                         chapterTitle = chapterTitle,
-                        bookmarked = bookmarkIconOverride ?: (bookmarkAtLocation != null),
+                        bookmarked = bookmarkIconOverride ?: bookmarksAtLocation.isNotEmpty(),
+                        severalBookmarksVisible = bookmarksAtLocation.size > 1,
                         canToggleBookmark = bookmarkMatchReady && !bookmarkWritePending,
                         onToggleBookmark = ::toggleBookmark,
                         onBack = { onBackPressedDispatcher.onBackPressed() },
@@ -331,20 +353,31 @@ internal class ReaderActivity : FragmentActivity() {
                             visibility = bottomControlsVisibility,
                             progression = paginationProgress ?: displayedLocation?.locations?.totalProgression,
                             canShowChapters = chapters.isNotEmpty(),
-                            canShowBookmarks = bookmarks != null,
+                            canShowBookmarks = bookmarks != null || bookmarkLoadFailed || savedHighlights != null,
                             onShowChapters = { showChapters = true },
-                            onShowBookmarks = { showBookmarks = true },
+                            onShowBookmarks = { matchingBookmarkIds = null; showBookmarks = true },
                             onShowAppearance = { openPreferences(ReadingPreferenceTab.Appearance) },
                             onShowSettings = { openPreferences(ReadingPreferenceTab.Text) },
                         )
                     }
                     if (showBookmarks) {
                         ReaderSavedPassages(
-                            bookmarks = bookmarks.orEmpty(),
+                            bookmarks = bookmarks?.filter { matchingBookmarkIds?.contains(it.record.bookmarkId) != false },
                             highlights = savedHighlights,
                             feedback = bookmarkFeedback,
-                            deleting = bookmarkWritePending,
-                            onClose = { showBookmarks = false },
+                            bookmarkBusy = bookmarkWritePending || passageJump != null,
+                            highlightBusy = highlightWritePending || passageJump != null,
+                            bookmarkLoadFailed = bookmarkLoadFailed,
+                            highlightLoadFailed = highlightLoadFailed,
+                            unavailableBookmarks = unavailableBookmarks,
+                            unavailableHighlights = unavailableHighlights,
+                            showingMatches = matchingBookmarkIds != null,
+                            pageNumbers = paginationEngine.savedPassagePages,
+                            onRequestPages = paginationEngine::requestSavedPassagePages,
+                            onShowAll = { matchingBookmarkIds = null },
+                            onRetryBookmarks = { bookmarkLoadFailed = false; bookmarkReload.value++ },
+                            onRetryHighlights = { highlightLoadFailed = false; highlightReload.value++ },
+                            onClose = { passageJump?.cancel(); showBookmarks = false },
                             onOpen = ::openBookmark,
                             onDelete = ::removeBookmark,
                             onOpenHighlight = ::openHighlight,
@@ -395,10 +428,10 @@ internal class ReaderActivity : FragmentActivity() {
                                     }
                                 },
                                 ReaderMenuAction(R.string.highlight_note, R.drawable.ic_passage_note) {
-                                    useSelection(menu.session) { noteDraft = passageDraft(it) }
+                                    useSelection(menu.session, anchorRange = true) { beginNote(passageDraft(it)) }
                                 },
                             ),
-                            onColor = { color -> useSelection(menu.session) { locator ->
+                            onColor = { color -> useSelection(menu.session, anchorRange = true) { locator ->
                                 passageDraft(locator)?.let { savePassage(it, color) }
                             } },
                         )
@@ -424,18 +457,19 @@ internal class ReaderActivity : FragmentActivity() {
                             )
                         }
                     }
-                    noteDraft?.let { draft ->
+                    noteDraft?.takeIf { opened != null }?.let { draft ->
                         ReaderNoteEditor(
                             passage = draft.locator.text.highlight.orEmpty(),
                             chapter = draft.chapter,
-                            note = draft.existing?.record?.note,
-                            onDismiss = { noteDraft = null },
-                            onSave = { note ->
-                                noteDraft = null
-                                savePassage(draft, HighlightColor.Yellow, note)
-                            },
-                            onRemoveNote = draft.existing?.takeIf { it.record.note != null }?.let { entry ->
-                                { noteDraft = null; removeHighlightNote(entry) }
+                            editing = draft.originalNote != null,
+                            value = noteInput,
+                            onValueChange = { noteInput = it.take(MaxNoteLength + 1) },
+                            saving = highlightWritePending,
+                            saveFailed = noteWriteFailed,
+                            onDismiss = { beginNote(null) },
+                            onSave = { note -> savePassage(draft, HighlightColor.Yellow, note) },
+                            onRemoveNote = draft.highlightId?.takeIf { draft.originalNote != null }?.let { id ->
+                                { opened?.let { removeHighlightNote(it.book.bookId, id, closeEditor = true) } }
                             },
                         )
                     }
@@ -511,17 +545,31 @@ internal class ReaderActivity : FragmentActivity() {
                 }
                 val book = app.library.openBook(bookId)
                 opened = book
+                savedInstanceState?.getBundle(NoteEditorState)?.let { state ->
+                    val locator = runCatching { Locator.fromJSON(JSONObject(state.getString("locator").orEmpty())) }.getOrNull()
+                    if (locator != null) {
+                        beginNote(NoteDraft(locator, state.getString("chapter"), state.getInt("spine"),
+                            state.getString("highlight"), state.getString("original")))
+                        noteInput = state.getString("text").orEmpty()
+                        noteWriteFailed = state.getBoolean("failed")
+                    }
+                }
                 launch {
-                    try {
-                        app.library.bookmarks(book.book).collect {
-                            bookmarks = it
+                    bookmarkReload.collectLatest {
+                        try {
+                            app.library.bookmarkPassages(book.book).collect {
+                                bookmarks = it.entries
+                                unavailableBookmarks = it.unavailable
+                                bookmarkLoadFailed = false
+                                refreshBookmarkMatch()
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Log.e("ReaderActivity", "Could not load bookmarks", error)
+                            bookmarkLoadFailed = true
                             refreshBookmarkMatch()
                         }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        Log.e("ReaderActivity", "Could not load bookmarks", error)
-                        showBookmarkFeedback(R.string.reader_bookmark_error)
                     }
                 }
                 launch {
@@ -712,12 +760,19 @@ internal class ReaderActivity : FragmentActivity() {
         chapterTitleJob?.cancel()
     }
 
-    private fun useSelection(session: ReaderSelectionSession, allowEmpty: Boolean = false, action: (Locator) -> Unit) {
+    private fun useSelection(
+        session: ReaderSelectionSession,
+        allowEmpty: Boolean = false,
+        anchorRange: Boolean = false,
+        action: (Locator) -> Unit,
+    ) {
         val reader = navigator ?: return
         selectionCaptureJob?.cancel()
         selectionCaptureJob = lifecycleScope.launch {
             val selection = withTimeoutOrNull(1000) {
-                reader.currentSelection()?.locator
+                reader.currentSelection()?.locator?.let {
+                    if (anchorRange) reader.withSelectionRange(it) else it
+                }
             }
             if (!session.finish()) return@launch
             reader.clearSelection()
@@ -755,17 +810,22 @@ internal class ReaderActivity : FragmentActivity() {
 
     private fun savePassage(draft: NoteDraft, color: HighlightColor, note: String? = null) {
         val bookId = opened?.book?.bookId ?: return
-        writeHighlight {
-            val existing = draft.existing
-            val changed = if (existing != null) {
-                app.library.setHighlightNote(bookId, existing.record.highlightId, note)
+        writeHighlight(onFailure = { if (noteDraft === draft) noteWriteFailed = true }) {
+            if (draft.highlightId != null) {
+                check(app.library.saveHighlightNote(bookId, draft.highlightId, note))
             } else {
                 val applied = app.library.saveHighlight(bookId, draft.locator, draft.chapter, draft.spineIndex, color, note)
                 confirmReaderAction(applied)
-                true
             }
-            if (changed) showHighlightFeedback(if (note == null) R.string.highlight_saved else R.string.highlight_note_saved)
+            if (noteDraft === draft) beginNote(null)
+            showHighlightFeedback(if (note == null) R.string.highlight_saved else R.string.highlight_note_saved)
         }
+    }
+
+    private fun beginNote(draft: NoteDraft?) {
+        noteDraft = draft
+        noteInput = draft?.originalNote.orEmpty()
+        noteWriteFailed = false
     }
 
     private fun closeHighlightMenu() {
@@ -776,14 +836,18 @@ internal class ReaderActivity : FragmentActivity() {
     private fun editHighlightNote(entry: SavedHighlight) {
         closeHighlightMenu()
         hideControlsForPassage()
-        noteDraft = NoteDraft(entry.locator, entry.record.chapter, entry.record.spineIndex, entry)
+        beginNote(NoteDraft(entry.locator, entry.record.chapter, entry.record.spineIndex,
+            entry.record.highlightId, entry.record.note))
     }
 
-    private fun removeHighlightNote(entry: SavedHighlight) {
-        writeHighlight {
-            if (app.library.setHighlightNote(entry.record.bookId, entry.record.highlightId, null)) {
-                showHighlightFeedback(R.string.highlight_note_removed)
-            }
+    private fun removeHighlightNote(entry: SavedHighlight) =
+        removeHighlightNote(entry.record.bookId, entry.record.highlightId)
+
+    private fun removeHighlightNote(bookId: String, highlightId: String, closeEditor: Boolean = false) {
+        writeHighlight(onFailure = { if (closeEditor) noteWriteFailed = true }) {
+            check(app.library.saveHighlightNote(bookId, highlightId, null))
+            if (closeEditor) beginNote(null)
+            showHighlightFeedback(R.string.highlight_note_removed)
         }
     }
 
@@ -827,7 +891,10 @@ internal class ReaderActivity : FragmentActivity() {
         }
     }
 
-    private fun writeHighlight(change: suspend () -> Unit) {
+    private fun writeHighlight(onFailure: () -> Unit = {}, change: suspend () -> Unit) {
+        if (highlightWritePending) return
+        highlightWritePending = true
+        noteWriteFailed = false
         app.scope.launch {
             try {
                 change()
@@ -835,7 +902,10 @@ internal class ReaderActivity : FragmentActivity() {
                 throw cancelled
             } catch (error: Exception) {
                 Log.e("ReaderActivity", "Could not save passage", error)
-                showHighlightFeedback(R.string.highlight_error)
+                onFailure()
+                if (noteDraft == null || !noteWriteFailed) showHighlightFeedback(R.string.highlight_error)
+            } finally {
+                highlightWritePending = false
             }
         }
     }
@@ -843,7 +913,7 @@ internal class ReaderActivity : FragmentActivity() {
     private fun showHighlightFeedback(@StringRes message: Int, undo: Highlight? = null) {
         if (isDestroyed) return
         lifecycleScope.launch {
-            bookmarkFeedback.currentSnackbarData?.dismiss()
+            dismissPassageStatus()
             val result = bookmarkFeedback.showSnackbar(
                 getString(message),
                 actionLabel = undo?.let { getString(R.string.undo) },
@@ -851,23 +921,17 @@ internal class ReaderActivity : FragmentActivity() {
                 duration = if (undo == null) SnackbarDuration.Short else SnackbarDuration.Long,
             )
             if (undo != null && result == SnackbarResult.ActionPerformed) {
+                snapshotFlow { highlightWritePending }.first { !it }
                 writeHighlight {
-                    if (app.library.restoreHighlight(undo)) showHighlightFeedback(R.string.highlight_restore)
+                    check(app.library.restoreHighlight(undo))
+                    showHighlightFeedback(R.string.highlight_restore)
                 }
             }
         }
     }
 
     private fun openHighlight(entry: SavedHighlight) {
-        val reader = navigator ?: return
-        val book = opened ?: return
-        if (!book.publication.readingOrder.any { it.url().removeFragment().isEquivalent(entry.locator.href) }) {
-            showHighlightFeedback(R.string.highlight_unavailable)
-            return
-        }
-        readerNavigated()
-        if (reader.go(entry.locator, animated = false)) showBookmarks = false
-        else showHighlightFeedback(R.string.highlight_unavailable)
+        openSavedPassage(entry.locator, entry.locator, R.string.highlight_unavailable)
     }
 
     private fun bindHighlights(reader: EpubNavigatorFragment, book: OpenBook) {
@@ -907,20 +971,26 @@ internal class ReaderActivity : FragmentActivity() {
         reader.addDecorationListener(HighlightGroup, listener)
         lifecycleScope.launch {
             try {
-                combine(app.library.highlights(book.book.bookId), highlightPalette) { entries, colors ->
-                    savedHighlights = entries
-                    val current = highlightMenu
-                    if (current != null && entries.none { it.record.highlightId == current.id }) closeHighlightMenu()
-                    entries.map { entry ->
-                        val tint = ColorUtils.blendARGB(entry.color.argb, colors.background, if (colors.dark) 0.35f else 0.08f)
-                        Decoration(entry.record.highlightId, entry.locator, Decoration.Style.Highlight(tint))
+                highlightReload.collectLatest {
+                    try {
+                        combine(app.library.highlightPassages(book.book.bookId), highlightPalette) { passages, colors ->
+                            savedHighlights = passages.entries
+                            unavailableHighlights = passages.unavailable
+                            highlightLoadFailed = false
+                            val current = highlightMenu
+                            if (current != null && passages.entries.none { it.record.highlightId == current.id }) closeHighlightMenu()
+                            passages.entries.map { entry ->
+                                val tint = ColorUtils.blendARGB(entry.color.argb, colors.background, if (colors.dark) 0.35f else 0.08f)
+                                Decoration(entry.record.highlightId, entry.locator, Decoration.Style.Highlight(tint))
+                            }
+                        }.distinctUntilChanged().collect { reader.applyDecorations(it, HighlightGroup) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.e("ReaderActivity", "Could not load highlights", failure)
+                        highlightLoadFailed = true
                     }
-                }.distinctUntilChanged().collect { reader.applyDecorations(it, HighlightGroup) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                Log.e("ReaderActivity", "Could not load highlights", failure)
-                showHighlightFeedback(R.string.highlight_error)
+                }
             } finally {
                 reader.removeDecorationListener(listener)
             }
@@ -939,32 +1009,37 @@ internal class ReaderActivity : FragmentActivity() {
     private fun refreshBookmarkMatch() {
         bookmarkMatchJob?.cancel()
         bookmarkMatchReady = false
-        if (!controlsVisible || repositioning) return
+        if (!controlsVisible || repositioning || bookmarkLoadFailed) return
         val reader = navigator ?: return
         val location = displayedLocation ?: return
         val saved = bookmarks ?: return
-        // Use a fast native match while checking any more precise HTML anchors.
-        bookmarkAtLocation = saved.firstOrNull { location.matchesBookmarkFallback(it.location.locator) }
         if (saved.isEmpty()) {
+            bookmarksAtLocation = emptyList()
             bookmarkMatchReady = true
             return
         }
         bookmarkMatchJob = lifecycleScope.launch {
             try {
-                bookmarkAtLocation = reader.visibleBookmark(location, saved)
+                bookmarksAtLocation = reader.visibleBookmarks(location, saved, opened?.publication?.baseUrl)
+                bookmarkMatchReady = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.w("ReaderActivity", "Could not check visible bookmark anchors", error)
+                bookmarksAtLocation = emptyList()
             }
-            bookmarkMatchReady = true
         }
     }
 
     private fun toggleBookmark() {
-        if (!bookmarkMatchReady || bookmarkWritePending || repositioning || isPageBeingDragged()) return
-        bookmarkAtLocation?.let { existing ->
-            removeBookmark(existing)
+        if (!bookmarkMatchReady || bookmarkWritePending || repositioning || isPageBeingDragged() || passageJump != null) return
+        if (bookmarksAtLocation.size > 1) {
+            matchingBookmarkIds = bookmarksAtLocation.map { it.record.bookmarkId }.toSet()
+            showBookmarks = true
+            return
+        }
+        bookmarksAtLocation.singleOrNull()?.let {
+            removeBookmark(it)
             return
         }
         val book = opened ?: return
@@ -973,7 +1048,7 @@ internal class ReaderActivity : FragmentActivity() {
         val chapter = chapterTitle?.takeIf(String::isNotBlank) ?: location.title
         val layout = layoutKey
         val now = System.currentTimeMillis()
-        bookmarkFeedback.currentSnackbarData?.dismiss()
+        dismissPassageStatus()
         bookmarkWritePending = true
         bookmarkIconOverride = true
         lifecycleScope.launch {
@@ -998,22 +1073,17 @@ internal class ReaderActivity : FragmentActivity() {
                 it.url().removeFragment().isEquivalent(location.href.removeFragment())
             }.takeIf { it >= 0 } ?: Int.MAX_VALUE
             writeBookmark(R.string.reader_bookmark_saved) {
-                val (record, inserted) = app.library.saveBookmarkWithResult(book.book, saved, chapter, spineIndex, now)
-                if (displayedLocation?.matchesBookmarkFallback(location) == true) {
-                    bookmarkAtLocation = ResolvedBookmark(record, SavedLocation.decode(record.locator, book.book.assetSha256) ?: saved)
-                }
+                val inserted = app.library.saveBookmarkWithResult(book.book, saved, chapter, spineIndex, now).inserted
                 confirmReaderAction(inserted)
-                true
+                inserted
             }
         }
     }
 
     private fun removeBookmark(bookmark: ResolvedBookmark) {
-        if (bookmarkWritePending) return
-        if (bookmarkAtLocation == bookmark) bookmarkIconOverride = false
+        if (bookmarkWritePending || passageJump != null) return
         writeBookmark(R.string.reader_bookmark_removed, undo = bookmark.record) {
             val removed = app.library.removeBookmark(bookmark.record)
-            if (bookmarkAtLocation == bookmark) bookmarkAtLocation = null
             confirmReaderAction(removed)
             removed
         }
@@ -1024,7 +1094,7 @@ internal class ReaderActivity : FragmentActivity() {
         undo: Bookmark? = null,
         change: suspend () -> Boolean,
     ) {
-        bookmarkFeedback.currentSnackbarData?.dismiss()
+        dismissPassageStatus()
         bookmarkWritePending = true
         // Allow an in-flight Room write to finish if the reader Activity is closed.
         app.scope.launch {
@@ -1050,7 +1120,7 @@ internal class ReaderActivity : FragmentActivity() {
 
     private fun showBookmarkFeedback(@StringRes message: Int, undo: Bookmark? = null) {
         lifecycleScope.launch {
-            bookmarkFeedback.currentSnackbarData?.dismiss()
+            dismissPassageStatus()
             val result = bookmarkFeedback.showSnackbar(
                 message = getString(message),
                 actionLabel = undo?.let { getString(R.string.undo) },
@@ -1058,6 +1128,7 @@ internal class ReaderActivity : FragmentActivity() {
                 duration = if (undo == null) SnackbarDuration.Short else SnackbarDuration.Long,
             )
             if (undo != null && result == SnackbarResult.ActionPerformed) {
+                snapshotFlow { bookmarkWritePending }.first { !it }
                 writeBookmark(R.string.reader_bookmark_restored) {
                     val restored = app.library.restoreBookmarkWithResult(undo)
                     confirmReaderAction(restored.inserted)
@@ -1067,20 +1138,47 @@ internal class ReaderActivity : FragmentActivity() {
         }
     }
 
+    private fun dismissPassageStatus() {
+        bookmarkFeedback.currentSnackbarData?.takeIf { it.visuals.actionLabel == null }?.dismiss()
+    }
+
     private fun openBookmark(bookmark: ResolvedBookmark) {
+        openSavedPassage(
+            bookmark.location.locator, bookmark.location.reflowAnchor, R.string.reader_bookmark_open_error,
+        )
+    }
+
+    private fun openSavedPassage(target: Locator, anchor: Locator?, @StringRes errorMessage: Int) {
         val reader = navigator ?: return
-        val book = opened ?: return
-        lifecycleScope.launch {
-            val target = book.publication.resumeLocator(bookmark.location, layoutKey, fallbackProgression = null)
-            if (target != null && showBookmarks) {
-                readerNavigated()
-                if (reader.go(target, animated = false)) {
-                    showBookmarks = false
-                    return@launch
-                }
-            }
-            if (showBookmarks) showBookmarkFeedback(R.string.reader_bookmark_open_error)
+        val publication = opened?.publication ?: return
+        if (passageJump != null || !showBookmarks || repositioning) return
+        if (publication.readingOrder.none { it.url().removeFragment().isEquivalent(target.href.removeFragment()) }) {
+            showBookmarkFeedback(errorMessage)
+            return
         }
+        val jump = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                readerNavigated()
+                when (reader.goToPassage(target, anchor, publication.baseUrl)) {
+                    PassageArrival.Verified -> showBookmarks = false
+                    PassageArrival.Approximate -> {
+                        showBookmarks = false
+                        showBookmarkFeedback(R.string.saved_passage_approximate)
+                    }
+                    PassageArrival.Unavailable -> showBookmarkFeedback(errorMessage)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("ReaderActivity", "Could not verify saved passage position", error)
+                showBookmarkFeedback(errorMessage)
+            } finally {
+                passageJump = null
+                refreshBookmarkMatch()
+            }
+        }
+        passageJump = jump
+        jump.start()
     }
 
     private fun readerNavigated() {
@@ -1277,8 +1375,18 @@ internal class ReaderActivity : FragmentActivity() {
     }
 
     private fun navigatorConfiguration() = EpubNavigatorFragment.Configuration {
-        decorationTemplates[Decoration.Style.Highlight::class] = HtmlDecorationTemplate.highlight(
+        val highlight = HtmlDecorationTemplate.highlight(
             defaultTint = HighlightColor.Yellow.argb, lineWeight = 0, cornerRadius = 2, alpha = 0.30,
+        )
+        // Readium appends these wrappers to the body. Their boxes can occupy a
+        // column of their own even though the highlight marks are absolute.
+        decorationTemplates[Decoration.Style.Highlight::class] = highlight.copy(
+            stylesheet = """
+                ${highlight.stylesheet.orEmpty()}
+                [data-group="$HighlightGroup"], [data-group="$HighlightGroup"] > [data-style] {
+                    display: contents !important;
+                }
+            """.trimIndent(),
         )
         // ReaderActivity already applies the display cutout and system insets.
         shouldApplyInsetsPadding = false
@@ -1366,6 +1474,7 @@ internal class ReaderActivity : FragmentActivity() {
         val pageTurns = ReaderPageTurns(fragment)
         fragment.addInputListener(object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
+                if (showBookmarks) return true
                 if (!didDisplay || preferenceTab != null || dictionarySelection != null || noteDraft != null ||
                     selectionMenu != null || highlightRemoval != null
                 ) return false
@@ -1396,6 +1505,7 @@ internal class ReaderActivity : FragmentActivity() {
             }
 
             override fun onKey(event: KeyEvent): Boolean {
+                if (showBookmarks) return true
                 val handled = pageTurns.onKey(event)
                 if (handled) readerNavigated()
                 return handled
@@ -1573,6 +1683,17 @@ internal class ReaderActivity : FragmentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         paginationEngine.beforeStateSave()
+        noteDraft?.let { draft ->
+            outState.putBundle(NoteEditorState, Bundle().apply {
+                putString("locator", draft.locator.toJSON().toString())
+                putString("chapter", draft.chapter)
+                putInt("spine", draft.spineIndex)
+                putString("highlight", draft.highlightId)
+                putString("original", draft.originalNote)
+                putString("text", noteInput)
+                putBoolean("failed", noteWriteFailed)
+            })
+        }
         newest?.let { location ->
             opened?.let { book ->
                 outState.putString(Location, location.encode(book.book.assetSha256))
@@ -1623,6 +1744,7 @@ internal class ReaderActivity : FragmentActivity() {
 
     companion object {
         private const val BookId = "bookId"
+        private const val NoteEditorState = "noteEditor"
         private const val NavigatorTag = "epub"
         private const val Location = "location"
         private const val LocationTime = "locationTime"

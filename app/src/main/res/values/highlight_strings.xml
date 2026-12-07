@@ -26,9 +26,17 @@
     <string name="highlight_selection_too_long">Select a shorter passage to save it.</string>
     <string name="highlight_unavailable">Could not open this saved passage.</string>
     <string name="saved_passages">Saved passages</string>
+    <string name="saved_passage_page">Page %1$d</string>
     <string name="saved_highlights">Highlights</string>
     <string name="saved_notes">Notes</string>
     <string name="saved_highlights_empty">Select text and choose a color to save a highlight.</string>
     <string name="saved_notes_empty">Select text and tap Note to save your thoughts.</string>
     <string name="saved_passage_actions">Saved passage actions</string>
+    <string name="saved_passages_load_error">Could not load saved passages.</string>
+    <string name="saved_passages_unavailable">Saved passages with unavailable locations: %1$d. Their data is still saved.</string>
+    <string name="saved_passage_approximate">Opened near this passage. Its exact position could not be confirmed.</string>
+    <string name="saved_note_write_error">Could not save your change. Your draft is still here. Try again.</string>
+    <string name="reader_bookmarks_visible">Bookmarks in view. Choose a bookmark to remove.</string>
+    <string name="reader_bookmarks_show_all">Show all bookmarks</string>
+    <string name="reader_bookmarks_manage_visible">Manage visible bookmarks</string>
 </resources>

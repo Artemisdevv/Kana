@@ -7,6 +7,7 @@ import androidx.room.PrimaryKey
 import java.security.MessageDigest
 import org.json.JSONObject
 import org.readium.r2.shared.publication.Locator
+import org.readium.r2.shared.publication.html.domRange
 
 internal enum class HighlightColor(val key: String, val argb: Int) {
     Yellow("yellow", 0xFFE4C65D.toInt()), Green("green", 0xFF83B88A.toInt()), Blue("blue", 0xFF83A8DF.toInt()),
@@ -47,14 +48,26 @@ internal data class SavedHighlight(val record: Highlight, val locator: Locator) 
 internal const val MaxHighlightLength = 50_000
 internal const val MaxNoteLength = 24_000
 
-// The current page's selectors and progress are not part of the selected quote's identity.
+// Keep only selection metadata, never the visible page's native fragments.
 internal fun Locator.highlightAnchor(): Locator = copy(
     href = href.removeFragment().normalize(),
-    locations = Locator.Locations(progression = locations.progression, totalProgression = locations.totalProgression),
+    locations = Locator.Locations(
+        progression = locations.progression,
+        totalProgression = locations.totalProgression,
+        otherLocations = locations.otherLocations.filterKeys {
+            locations.domRange?.end != null && it in setOf("domRange", "cssSelector", "kanaUniqueQuote")
+        },
+    ),
 )
 
-internal fun Locator.highlightRangeKey(): String =
+internal fun Locator.highlightQuoteKey(): String =
     highlightRangeKey(href.removeFragment().normalize().toString(), text.before, text.highlight, text.after)
+
+internal fun Locator.highlightRangeKey(): String {
+    val range = locations.domRange
+    val end = range?.end ?: return highlightQuoteKey()
+    return "dom:" + highlightRangeKey(href.toString(), range.start.toJSON().toString(), end.toJSON().toString(), null)
+}
 
 internal fun highlightRangeKey(resource: String, before: String?, selected: String?, after: String?): String {
     val quote = buildString {
