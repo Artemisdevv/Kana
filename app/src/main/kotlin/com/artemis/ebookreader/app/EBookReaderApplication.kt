@@ -1,12 +1,16 @@
 package com.artemis.ebookreader.app
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.room.Room
 import com.artemis.ebookreader.data.dictionary.OfflineDictionary
 import com.artemis.ebookreader.data.library.LibraryDatabase
 import com.artemis.ebookreader.data.library.LibraryDatabaseName
 import com.artemis.ebookreader.data.library.LibraryRepository
+import com.artemis.ebookreader.data.library.PdfLibraryIntegration
+import com.artemis.ebookreader.pdf.reader.PdfReaderHost
+import com.artemis.ebookreader.pdf.reader.PdfReadingPosition
 import com.artemis.ebookreader.data.preferences.ApplicationThemeSettings
 import com.artemis.ebookreader.data.preferences.DictionarySettings
 import com.artemis.ebookreader.data.preferences.LibraryLayoutSettings
@@ -28,7 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-internal class EBookReaderApplication : Application() {
+internal class EBookReaderApplication : Application(), PdfReaderHost {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val readerAppearance by lazy { ReaderAppearanceSettings(readerAppearanceStore, scope) }
     val appAppearance by lazy { ApplicationThemeSettings(readerAppearanceStore, scope) }
@@ -51,6 +55,13 @@ internal class EBookReaderApplication : Application() {
     }
     val library by lazy { LibraryRepository(this, database.libraryDao()) }
     val paginationCache by lazy { database.paginationCacheDao() }
+    private val pdfLibrary by lazy { PdfLibraryIntegration(this, library, database.libraryDao(), scope) }
+
+    override suspend fun pdfReadingSession(bookId: String?, uri: Uri) = pdfLibrary.pdfReadingSession(bookId, uri)
+    override suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int) =
+        pdfLibrary.addPdfToLibrary(uri, position, pageCount)
+    override suspend fun pdfShareUri(uri: Uri, title: String) = pdfLibrary.pdfShareUri(uri, title)
+    suspend fun removeExternalPdfReading(uri: Uri) = pdfLibrary.removeExternalReading(uri)
 
     override fun onCreate() {
         super.onCreate()

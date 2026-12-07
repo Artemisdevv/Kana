@@ -1,4 +1,4 @@
-package com.artemis.ebookreader.pdf.debug
+package com.artemis.ebookreader.pdf.reader
 
 import android.animation.ValueAnimator
 import android.content.Context
@@ -20,9 +20,19 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
     var translateY: Float = 0f
         private set
     var onInteraction: (() -> Unit)? = null
+    var isTouchInProgress = false
+        private set
     var onZoomSettled: (() -> Unit)? = null
     var onZoomChanged: ((Float) -> Unit)? = null
     var onFreshPageTurn: ((Int) -> Unit)? = null
+    var onSingleTap: (() -> Unit)? = null
+    var snapToFitWidth = true
+        set(enabled) {
+            if (field == enabled) return
+            field = enabled
+            fitWidthSnap.begin(zoomScale)
+            fitWidthScrollRemainder = 0f
+        }
     var isPaginatedMode: Boolean = false
     var paginatedPageTop: Float = 0f
     var paginatedPageHeight: Float = 0f
@@ -65,6 +75,8 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
     private var resetAnimator: ValueAnimator? = null
     private var previousFocusX = 0f
     private var previousFocusY = 0f
+    private val fitWidthSnap = FitWidthSnap()
+    private var fitWidthScrollRemainder = 0f
     private var gestureStartX = 0f
     private var gestureStartY = 0f
     private var turnDirectionAtDown = 0
@@ -78,6 +90,8 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
             resetAnimator?.cancel()
             settleRunnable?.let(::removeCallbacks)
+            fitWidthSnap.begin(zoomScale)
+            fitWidthScrollRemainder = 0f
             gestureFocusX = detector.focusX
             gestureFocusY = detector.focusY
             previousFocusX = detector.focusX
@@ -90,7 +104,19 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            applyScale(zoomScale * detector.scaleFactor, detector.focusX, detector.focusY, previousFocusX, previousFocusY)
+            val scaleFactor = detector.scaleFactor
+            val targetScale = if (snapToFitWidth) fitWidthSnap.update(zoomScale, scaleFactor) else zoomScale * scaleFactor
+            val heldAtFitWidth = snapToFitWidth && fitWidthSnap.isHeld && zoomScale == FitWidthSnap.FIT_WIDTH
+            if (heldAtFitWidth && !isPaginatedMode) {
+                // At fit width, move the list so rows entering the viewport can attach normally.
+                val delta = previousFocusY - detector.focusY + fitWidthScrollRemainder
+                val pixels = delta.roundToInt()
+                fitWidthScrollRemainder = delta - pixels
+                if (pixels != 0) scrollBy(0, pixels)
+            } else {
+                fitWidthScrollRemainder = 0f
+                applyScale(targetScale, detector.focusX, detector.focusY, previousFocusX, previousFocusY)
+            }
             previousFocusX = detector.focusX
             previousFocusY = detector.focusY
             gestureFocusX = detector.focusX
@@ -107,6 +133,11 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean = true
 
+        override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+            onSingleTap?.invoke()
+            return true
+        }
+
         override fun onDoubleTapEvent(event: MotionEvent): Boolean {
             if (event.actionMasked != MotionEvent.ACTION_DOWN) return handledDoubleTap
             handledDoubleTap = true
@@ -117,7 +148,13 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
     })
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) onInteraction?.invoke()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                isTouchInProgress = true
+                onInteraction?.invoke()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> isTouchInProgress = false
+        }
         scaleDetector.onTouchEvent(event)
         gestureDetector.onTouchEvent(event)
 
@@ -319,8 +356,17 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         postDelayed(task, SETTLE_DELAY_MS)
     }
 
+    var beforeViewportLayout: ((width: Int, height: Int) -> Unit)? = null
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        beforeViewportLayout?.invoke(right - left, bottom - top)
+        super.onLayout(changed, left, top, right, bottom)
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
         val checkpoint = canvas.save()
+        // Clip in viewport coordinates before translating or scaling any page.
+        canvas.clipRect(0, 0, width, height)
         canvas.translate(translateX, translateY)
         canvas.scale(zoomScale, zoomScale)
         super.dispatchDraw(canvas)

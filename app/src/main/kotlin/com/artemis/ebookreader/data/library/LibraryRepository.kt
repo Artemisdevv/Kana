@@ -3,11 +3,17 @@ package com.artemis.ebookreader.data.library
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
+import androidx.core.content.FileProvider
+import com.artemis.ebookreader.pdf.PdfiumDocumentOpener
+import com.artemis.ebookreader.pdf.reader.PdfReadingPosition
+import com.artemis.ebookreader.pdf.reader.PdfReaderPreferences
+import com.artemis.ebookreader.pdf.PasswordRequiredPdf
 import com.artemis.ebookreader.data.storage.BookTooLarge
 import com.artemis.ebookreader.data.storage.Sha256Pattern
 import com.artemis.ebookreader.data.storage.copyAndHash
@@ -28,10 +34,13 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -40,6 +49,7 @@ import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.util.use
 
 internal enum class ImportResult { Added, Duplicate, Relinked }
+internal data class ImportedBookResult(val result: ImportResult, val book: Book)
 internal enum class RenameResult { Renamed, InvalidName, Conflict, Missing }
 internal data class DeleteResult(val digest: String, val cleanupPending: Boolean)
 internal data class ImportSummary(val added: Int, val duplicate: Int, val relinked: Int, val failed: Int) {
@@ -96,6 +106,9 @@ internal class LibraryRepository(
         dao.undoReset(reset)
     }
     val history = dao.history()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val externalPdfHistory = PdfReaderPreferences(context).externalHistoryChanges
+        .flatMapLatest { enabled -> if (enabled) dao.externalPdfHistory() else flowOf(emptyList()) }
 
     fun details(bookId: String) = dao.details(bookId).map { record ->
         record?.let {
@@ -105,7 +118,7 @@ internal class LibraryRepository(
                 it.shelf.section?.takeUnless { name -> name.isBlank() || name == resourceName }
                     ?: position.title?.takeUnless(String::isBlank)
             }
-            BookDetails(it.shelf, chapter, it.bookmarkCount)
+            BookDetails(it.shelf, if (it.shelf.format == BookFormat.Pdf.extension) it.shelf.section else chapter, it.bookmarkCount)
         }
     }.flowOn(Dispatchers.Default)
 
@@ -380,7 +393,9 @@ internal class LibraryRepository(
         return retry
     }
 
-    suspend fun importBook(uri: Uri): ImportResult = withContext(Dispatchers.IO) {
+    suspend fun importBook(uri: Uri): ImportResult = importDocument(uri).result
+
+    suspend fun importDocument(uri: Uri, requirePdf: Boolean = false): ImportedBookResult = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val name = try {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -391,7 +406,19 @@ internal class LibraryRepository(
         } catch (_: Exception) {
             null
         }
-        importBook(name) { resolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable) }
+        val mime = try {
+            resolver.getType(uri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val sourceName = name ?: uri.takeIf { it.scheme == "file" }?.lastPathSegment
+        importDocument(sourceName, mime.equals(BookFormat.Pdf.mimeType, ignoreCase = true), requirePdf) {
+            if (requirePdf && uri.scheme == "file") {
+                ParcelFileDescriptor.AutoCloseInputStream(PdfiumDocumentOpener().openPublicPdf(context, uri))
+            } else resolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable)
+        }
     }
 
     suspend fun importBooks(uris: List<Uri>): ImportSummary = withContext(Dispatchers.IO) {
@@ -416,6 +443,11 @@ internal class LibraryRepository(
     }
 
     suspend fun importBook(sourceName: String?, source: () -> InputStream): ImportResult =
+        importDocument(sourceName, pdfHint = false, requirePdf = false, source = source).result
+
+    private suspend fun importDocument(
+        sourceName: String?, pdfHint: Boolean, requirePdf: Boolean, source: () -> InputStream,
+    ): ImportedBookResult =
         withContext(Dispatchers.IO) {
             recover()
             val temporary = fileGate.withLock {
@@ -431,38 +463,77 @@ internal class LibraryRepository(
                     }
                 }
                 fileGate.withLock {
+                    val format = if (requirePdf || temporary.hasPdfHeader() ||
+                        (pdfHint || sourceName?.endsWith(".pdf", ignoreCase = true) == true) && !temporary.hasZipHeader()
+                    ) BookFormat.Pdf else BookFormat.Epub
                     val existing = dao.bookByDigest(copied.sha256)
-                    val target = bookFile(copied.sha256, BookFormat.Epub)
-                    if (existing != null && dao.file(copied.sha256)?.state == Present &&
-                        hasPayload(target, copied.size) &&
+                    val asset = existing?.let { dao.file(copied.sha256) }
+                    if (asset != null && asset.format != format.extension) throw BookFailure(BookProblem.Unsupported)
+                    val target = bookFile(copied.sha256, format)
+                    if (existing != null && asset?.state == Present && hasPayload(target, copied.size) &&
                         target.inputStream().use {
                             copyAndHash(it, checkCancellation = { coroutineContext.ensureActive() }).sha256
                         } == copied.sha256
-                    ) return@withLock ImportResult.Duplicate
+                    ) return@withLock ImportedBookResult(ImportResult.Duplicate, existing)
 
-                    engine.open(temporary, sourceName).use { publication ->
-                        val metadata = publication.metadata
-                        val book = existing ?: Book(
-                            bookId = UUID.randomUUID().toString(),
-                            assetSha256 = copied.sha256,
-                            title = metadata.title.orEmpty(),
-                            authorsJson = JSONArray(metadata.authors.map { it.name.trim() }.filter(String::isNotEmpty))
-                                .toString(),
-                            language = metadata.languages.firstOrNull(),
-                            publisher = metadata.publishers.firstOrNull()?.name,
-                            identifier = metadata.identifier,
-                            sourceName = sourceName,
-                            importedAt = System.currentTimeMillis(),
-                        )
-                        saveCover(publication, copied.sha256)
+                    val book = when (format) {
+                        BookFormat.Epub -> engine.open(temporary, sourceName).use { publication ->
+                            val metadata = publication.metadata
+                            saveCover(copied.sha256) { engine.thumbnail(publication) }
+                            existing ?: Book(
+                                bookId = UUID.randomUUID().toString(),
+                                assetSha256 = copied.sha256,
+                                title = metadata.title.orEmpty(),
+                                authorsJson = JSONArray(metadata.authors.map { it.name.trim() }.filter(String::isNotEmpty))
+                                    .toString(),
+                                language = metadata.languages.firstOrNull(),
+                                publisher = metadata.publishers.firstOrNull()?.name,
+                                identifier = metadata.identifier,
+                                sourceName = sourceName,
+                                importedAt = System.currentTimeMillis(),
+                            )
+                        }
+                        BookFormat.Pdf -> {
+                            val metadata = try {
+                                PdfiumDocumentOpener().inspect(context, temporary) { saveCoverBitmap(it, copied.sha256) }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: PasswordRequiredPdf) {
+                                throw BookFailure(BookProblem.PdfPassword)
+                            } catch (failure: Exception) {
+                                Log.w("LibraryRepository", "Could not inspect PDF", failure)
+                                throw BookFailure(BookProblem.PdfCorrupt)
+                            }
+                            existing ?: Book(
+                                bookId = UUID.randomUUID().toString(),
+                                assetSha256 = copied.sha256,
+                                title = metadata.title.orEmpty(),
+                                authorsJson = JSONArray(listOfNotNull(metadata.author)).toString(),
+                                language = metadata.language,
+                                publisher = null,
+                                identifier = null,
+                                sourceName = sourceName,
+                                importedAt = System.currentTimeMillis(),
+                                pdfPageCount = metadata.pageCount,
+                                originalFilename = sourceName,
+                            )
+                        }
+                    }
+                    withContext(NonCancellable) {
                         books.mkdirs()
                         promote(temporary, target)
                         if (existing == null) {
-                            dao.addToLibrary(ImportedFile(copied.sha256, BookFormat.Epub.extension, copied.size, Present), book)
-                            ImportResult.Added
+                            try {
+                                dao.addToLibrary(ImportedFile(copied.sha256, format.extension, copied.size, Present), book)
+                            } catch (failure: Exception) {
+                                target.delete()
+                                cover(copied.sha256).delete()
+                                throw failure
+                            }
+                            ImportedBookResult(ImportResult.Added, book)
                         } else {
                             dao.setAvailability(copied.sha256, Present)
-                            ImportResult.Relinked
+                            ImportedBookResult(ImportResult.Relinked, book)
                         }
                     }
                 }
@@ -478,6 +549,48 @@ internal class LibraryRepository(
             }
         }
 
+    suspend fun formatOf(bookId: String): BookFormat? =
+        dao.book(bookId)?.let { dao.file(it.assetSha256)?.format }?.let(BookFormat::fromStorage)
+
+    suspend fun importedPdf(bookId: String): Pair<Uri, String> = withContext(Dispatchers.IO) {
+        recover()
+        fileGate.withLock {
+            val book = dao.book(bookId) ?: throw BookFailure(BookProblem.Missing)
+            val asset = dao.file(book.assetSha256) ?: throw BookFailure(BookProblem.Missing)
+            if (asset.format != BookFormat.Pdf.extension) throw BookFailure(BookProblem.Unsupported)
+            val file = bookFile(asset)
+            if (asset.state != Present || !hasPayload(file, asset.byteLength)) {
+                dao.setAvailability(asset.sha256, Missing)
+                throw BookFailure(BookProblem.Missing)
+            }
+            val name = suggestedExportName(book.sourceName, book.title, BookFormat.Pdf.extension, "Document")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.pdf-share", file, name)
+            uri to (book.title.ifBlank { name })
+        }
+    }
+
+    suspend fun pdfCheckpoint(bookId: String): Pair<PdfReadingPosition?, Long?>? = readingGate.withLock {
+        if (formatOf(bookId) != BookFormat.Pdf) return@withLock null
+        val state = dao.readingState(bookId)
+        val generation = readingGenerations[bookId] ?: state?.historyHiddenAt?.also {
+            readingGenerations[bookId] = it
+        }
+        decodePdfPosition(state?.locator).takeIf { state?.lastReadAt != null } to generation
+    }
+
+    suspend fun recordPdfReading(
+        bookId: String, generation: Long?, opened: Boolean, position: PdfReadingPosition, pageCount: Int, now: Long,
+    ) = readingGate.withLock {
+        if (readingGenerations[bookId] != generation || dao.book(bookId) == null) return@withLock
+        if ((dao.readingState(bookId)?.positionUpdatedAt ?: Long.MIN_VALUE) > now) return@withLock
+        dao.recordReading(
+            bookId, now, position.encodePdfPosition(),
+            context.getString(com.artemis.ebookreader.R.string.library_pdf_page_position, position.page + 1, pageCount),
+            position.progression(pageCount),
+            opened = opened,
+        )
+    }
+
     suspend fun openBook(bookId: String): OpenBook {
         var opened: OpenBook? = null
         try {
@@ -486,6 +599,7 @@ internal class LibraryRepository(
                 fileGate.withLock {
                     val book = dao.book(bookId) ?: throw BookFailure(BookProblem.Missing)
                     val asset = dao.file(book.assetSha256) ?: throw BookFailure(BookProblem.Missing)
+                    if (asset.format != BookFormat.Epub.extension) throw BookFailure(BookProblem.Unsupported)
                     val file = bookFile(asset)
                     val (state, generation) = readingGate.withLock {
                         val saved = dao.readingState(bookId)
@@ -520,6 +634,7 @@ internal class LibraryRepository(
             return withContext(Dispatchers.IO) {
                 fileGate.withLock {
                     val asset = dao.file(digest) ?: throw BookFailure(BookProblem.Missing)
+                    if (asset.format != BookFormat.Epub.extension) throw BookFailure(BookProblem.Unsupported)
                     val file = bookFile(asset)
                     if (asset.state == Missing || !hasPayload(file, asset.byteLength)) {
                         throw BookFailure(BookProblem.Missing)
@@ -576,28 +691,50 @@ internal class LibraryRepository(
         }
     }
 
-    private suspend fun saveCover(publication: Publication, sha256: String) {
+    private suspend fun saveCover(sha256: String, thumbnail: suspend () -> Bitmap?) {
         try {
-            val bitmap = engine.thumbnail(publication) ?: return
+            val bitmap = thumbnail() ?: return
             try {
-                covers.mkdirs()
-                val temporary = File.createTempFile("cover-", ".part", staging)
-                try {
-                    val written = temporary.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 87, it) }
-                    if (written) promote(temporary, cover(sha256))
-                } finally {
-                    temporary.delete()
-                }
+                saveCoverBitmap(bitmap, sha256)
             } finally {
                 bitmap.recycle()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            Log.w("LibraryRepository", "Could not generate a cover thumbnail", error)
+        }
+    }
+
+    private fun saveCoverBitmap(bitmap: Bitmap, sha256: String) {
+        try {
+            covers.mkdirs()
+            val temporary = File.createTempFile("cover-", ".part", staging)
+            try {
+                val written = temporary.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 87, it) }
+                if (written) promote(temporary, cover(sha256))
+            } finally {
+                temporary.delete()
+            }
+        } catch (error: IOException) {
             Log.w("LibraryRepository", "Could not save a cover thumbnail", error)
         }
     }
 
+    private fun File.hasPdfHeader(): Boolean = inputStream().use { input ->
+        val header = ByteArray(1024)
+        var length = 0
+        while (length < header.size) {
+            val read = input.read(header, length, header.size - length)
+            if (read < 0) break
+            length += read
+        }
+        String(header, 0, length, Charsets.US_ASCII).contains("%PDF-")
+    }
+
+    private fun File.hasZipHeader(): Boolean = inputStream().use { input ->
+        input.read() == 'P'.code && input.read() == 'K'.code
+    }
     private companion object {
         const val Present = "PRESENT"
         const val Missing = "MISSING"

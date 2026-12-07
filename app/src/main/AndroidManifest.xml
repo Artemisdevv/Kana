@@ -27,11 +27,33 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+        <provider
+            android:name=".data.library.PdfShareProvider"
+            android:authorities="${applicationId}.pdf-share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/pdf_share_paths" />
+        </provider>
         <activity
             android:name=".feature.reader.ReaderActivity"
             android:configChanges="uiMode"
             android:theme="@style/Theme.EBookReader.Reader"
             android:exported="false" />
+        <activity
+            android:name="com.artemis.ebookreader.pdf.reader.ExternalPdfActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/pdf" />
+                <data android:scheme="file" android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".app.MainActivity"
             android:exported="true">

@@ -1,0 +1,66 @@
+%PDF-1.4
+% Kana multiline search with offset crop box and four rotations
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [10 20 650 840] /CropBox [54 66 602 758] /Rotate 0 /Resources << /Font << /F1 7 0 R >> >> /Contents 8 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [10 20 650 840] /CropBox [54 66 602 758] /Rotate 90 /Resources << /Font << /F1 7 0 R >> >> /Contents 9 0 R >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [10 20 650 840] /CropBox [54 66 602 758] /Rotate 180 /Resources << /Font << /F1 7 0 R >> >> /Contents 10 0 R >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [10 20 650 840] /CropBox [54 66 602 758] /Rotate 270 /Resources << /Font << /F1 7 0 R >> >> /Contents 11 0 R >>
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+8 0 obj
+<< /Length 81 >>
+stream
+BT /F1 32 Tf 1 0 0 1 142 648 Tm (Multiline) Tj 1 0 0 1 142 604 Tm (search) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Length 83 >>
+stream
+BT /F1 32 Tf 0 1 -1 0 170 152 Tm (Multiline) Tj 0 1 -1 0 214 152 Tm (search) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Length 85 >>
+stream
+BT /F1 32 Tf -1 0 0 -1 508 172 Tm (Multiline) Tj -1 0 0 -1 508 216 Tm (search) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Length 83 >>
+stream
+BT /F1 32 Tf 0 -1 1 0 486 652 Tm (Multiline) Tj 0 -1 1 0 442 652 Tm (search) Tj ET
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000073 00000 n 
+0000000122 00000 n 
+0000000197 00000 n 
+0000000360 00000 n 
+0000000524 00000 n 
+0000000690 00000 n 
+0000000856 00000 n 
+0000000926 00000 n 
+0000001056 00000 n 
+0000001188 00000 n 
+0000001323 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+1456
+%%EOF

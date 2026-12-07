@@ -101,7 +101,7 @@ ksp {
 }
 
 dependencies {
-    debugImplementation(project(":reader-pdf"))
+    implementation(project(":reader-pdf"))
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.foundation)

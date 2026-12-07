@@ -1,5 +1,7 @@
 package com.artemis.ebookreader.feature.history
 
+import android.net.Uri
+
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -49,6 +51,8 @@ import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.displayName
 import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.library.ShelfBook
+import com.artemis.ebookreader.data.library.ExternalPdfReading
+import com.artemis.ebookreader.data.library.decodePdfPosition
 import com.artemis.ebookreader.feature.library.LibraryViewModel
 import com.artemis.ebookreader.ui.BookCover
 import com.artemis.ebookreader.ui.EmptyScreen
@@ -70,8 +74,11 @@ internal fun HistoryScreen(
     onSearchChange: (String) -> Unit,
     onOpen: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onOpenExternal: (Uri) -> Unit,
+    onRemoveExternal: (Uri) -> Unit,
 ) {
     val loadedHistory by library.history.collectAsStateWithLifecycle()
+    val externalHistory by library.externalPdfHistory.collectAsStateWithLifecycle()
     val organization by library.organization.collectAsStateWithLifecycle()
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
@@ -81,7 +88,17 @@ internal fun HistoryScreen(
         if (search != null) HistorySearchField(search, onSearchChange)
         val history = loadedHistory ?: return@Column
         val nameMode = organization?.displayName ?: return@Column
-        val groups = remember(history, search, zone) { groupHistory(history, search.orEmpty(), zone) }
+        val groups = remember(history, externalHistory, search, zone) {
+            val term = search.orEmpty().trim()
+            val imported = history.mapNotNull { book ->
+                book.lastReadAt?.takeIf { book.matchesSearch(term) }?.let { HistoryItem.Imported(book, it) }
+            }
+            val external = externalHistory.filter {
+                it.title.contains(term, ignoreCase = true) || term.equals("pdf", ignoreCase = true)
+            }.map { HistoryItem.External(it) }
+            (imported + external).sortedByDescending(HistoryItem::lastReadAt)
+                .groupBy { historyDay(it.lastReadAt, zone) }
+        }
         Box(Modifier.weight(1f)) {
             LazyColumn(state = listState, contentPadding = PaddingValues(bottom = bottomPadding)) {
                 for ((day, books) in groups) {
@@ -95,22 +112,63 @@ internal fun HistoryScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    items(books, key = { it.book.bookId }) { book ->
-                        HistoryRow(
-                            book = book,
-                            name = book.book.displayName(nameMode) ?: stringResource(R.string.untitled_book),
-                            cover = library.cover(book.book.assetSha256),
-                            onOpen = { onOpen(book.book.bookId) },
-                            onRemove = { onRemove(book.book.bookId) },
-                            modifier = Modifier.animateItem(
-                                Motion.standard(Motion.Panel), Motion.placement(), Motion.standard(Motion.Panel),
-                            ),
+                    items(books, key = HistoryItem::key) { item ->
+                        val motion = Modifier.animateItem(
+                            Motion.standard(Motion.Panel), Motion.placement(), Motion.standard(Motion.Panel),
                         )
+                        when (item) {
+                            is HistoryItem.Imported -> {
+                                val book = item.shelf
+                                HistoryRow(
+                                    name = book.book.displayName(nameMode) ?: stringResource(R.string.untitled_book),
+                                    cover = library.cover(book.book.assetSha256),
+                                    available = book.available,
+                                    section = book.section,
+                                    progression = book.progression,
+                                    lastReadAt = item.lastReadAt,
+                                    onOpen = { onOpen(book.book.bookId) },
+                                    onRemove = { onRemove(book.book.bookId) },
+                                    modifier = motion,
+                                )
+                            }
+                            is HistoryItem.External -> {
+                                val record = item.record
+                                val uri = remember(record.uri) { Uri.parse(record.uri) }
+                                val progress = remember(record.checkpoint, record.pageCount) {
+                                    decodePdfPosition(record.checkpoint)?.progression(record.pageCount)
+                                }
+                                HistoryRow(
+                                    name = record.title,
+                                    cover = null,
+                                    available = true,
+                                    section = stringResource(R.string.history_external_pdf),
+                                    progression = progress,
+                                    lastReadAt = item.lastReadAt,
+                                    onOpen = { onOpenExternal(uri) },
+                                    onRemove = { onRemoveExternal(uri) },
+                                    modifier = motion,
+                                )
+                            }
+                        }
                     }
                 }
             }
-            HistoryEmpty(visible = groups.isEmpty(), hasHistory = history.isNotEmpty())
+            HistoryEmpty(visible = groups.isEmpty(), hasHistory = history.isNotEmpty() || externalHistory.isNotEmpty())
         }
+    }
+}
+
+private sealed interface HistoryItem {
+    val key: String
+    val lastReadAt: Long
+
+    data class Imported(val shelf: ShelfBook, override val lastReadAt: Long) : HistoryItem {
+        override val key get() = shelf.book.bookId
+    }
+
+    data class External(val record: ExternalPdfReading) : HistoryItem {
+        override val key get() = "external-${record.uri}"
+        override val lastReadAt get() = record.lastReadAt
     }
 }
 
@@ -132,12 +190,15 @@ private fun HistoryEmpty(visible: Boolean, hasHistory: Boolean) {
 internal fun groupHistory(history: List<ShelfBook>, search: String, zone: ZoneId): Map<LocalDate, List<ShelfBook>> {
     val term = search.trim()
     return history.asSequence()
-        .filter { it.book.matchesSearch(term) }
+        .filter { it.matchesSearch(term) }
         .mapNotNull { book ->
-            book.lastReadAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() to book }
+            book.lastReadAt?.let { historyDay(it, zone) to book }
         }
         .groupBy(keySelector = { it.first }, valueTransform = { it.second })
 }
+
+private fun historyDay(time: Long, zone: ZoneId): LocalDate =
+    Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
 
 @Composable
 private fun dateHeading(day: LocalDate, today: LocalDate, zone: ZoneId): String {
@@ -168,7 +229,17 @@ private fun HistorySearchField(search: String, onSearchChange: (String) -> Unit)
 }
 
 @Composable
-private fun HistoryRow(book: ShelfBook, name: String, cover: File, onOpen: () -> Unit, onRemove: () -> Unit, modifier: Modifier) {
+private fun HistoryRow(
+    name: String,
+    cover: File?,
+    available: Boolean,
+    section: String?,
+    progression: Double?,
+    lastReadAt: Long,
+    onOpen: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier,
+) {
     val context = LocalContext.current
     Row(modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -176,7 +247,7 @@ private fun HistoryRow(book: ShelfBook, name: String, cover: File, onOpen: () ->
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BookCover(cover, book.available, Modifier.size(width = 48.dp, height = 68.dp))
+            BookCover(cover, available, Modifier.size(width = 48.dp, height = 68.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     name,
@@ -184,22 +255,22 @@ private fun HistoryRow(book: ShelfBook, name: String, cover: File, onOpen: () ->
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val progress = book.progression?.takeIf { it in 0.0..1.0 }?.let { readingPercentage(it) }
-                val time = book.lastReadAt?.let { DateFormat.getTimeFormat(context).format(Date(it)) }
-                val section = book.section?.takeIf { label ->
+                val progress = progression?.takeIf { it in 0.0..1.0 }?.let { readingPercentage(it) }
+                val time = DateFormat.getTimeFormat(context).format(Date(lastReadAt))
+                val sectionLabel = section?.takeIf { label ->
                     label.isNotBlank() && (label.any(Char::isWhitespace) ||
                         label.substringAfterLast('.').lowercase() !in setOf("xhtml", "html", "htm"))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (section != null) {
-                        HistoryDetail(section, Modifier.weight(1f, fill = false))
+                    if (sectionLabel != null) {
+                        HistoryDetail(sectionLabel, Modifier.weight(1f, fill = false))
                     }
                     val readingDetails = listOfNotNull(progress, time).joinToString(" · ")
                     if (readingDetails.isNotEmpty()) {
-                        HistoryDetail(if (section == null) readingDetails else "· $readingDetails")
+                        HistoryDetail(if (sectionLabel == null) readingDetails else "· $readingDetails")
                     }
                 }
-                if (!book.available) HistoryDetail(stringResource(R.string.file_missing_label))
+                if (!available) HistoryDetail(stringResource(R.string.file_missing_label))
             }
         }
         IconButton(onClick = onRemove) {

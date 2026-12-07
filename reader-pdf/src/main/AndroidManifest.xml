@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".reader.PdfReaderActivity"
+            android:exported="false"
+            android:label="PDF Reader"
+            android:maxRecents="8"
+            android:taskAffinity="${applicationId}.pdf.documents"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    </application>
+</manifest>

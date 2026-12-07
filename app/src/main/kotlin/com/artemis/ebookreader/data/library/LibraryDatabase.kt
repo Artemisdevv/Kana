@@ -41,6 +41,8 @@ internal data class Book(
     val identifier: String?,
     val sourceName: String?,
     val importedAt: Long,
+    val pdfPageCount: Int? = null,
+    val originalFilename: String? = null,
 ) {
     @delegate:Ignore
     val authorLine: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -66,6 +68,16 @@ internal data class ReadingState(
 )
 
 internal data class ReadingReset(val previous: ReadingState, val token: Long)
+
+@Entity(tableName = "external_pdf_history")
+internal data class ExternalPdfReading(
+    @PrimaryKey val uri: String,
+    val title: String,
+    val lastReadAt: Long,
+    val checkpoint: String,
+    val pageCount: Int,
+    val ownsReadGrant: Boolean,
+)
 
 @Entity(
     tableName = "bookmarks",
@@ -112,6 +124,18 @@ private const val HistoryOrder = " ORDER BY s.lastReadAt DESC, b.bookId ASC"
 
 @Dao
 internal abstract class LibraryDao {
+    @Query("SELECT * FROM external_pdf_history ORDER BY lastReadAt DESC, uri")
+    abstract fun externalPdfHistory(): Flow<List<ExternalPdfReading>>
+
+    @Query("SELECT * FROM external_pdf_history WHERE uri = :uri")
+    abstract suspend fun externalPdfReading(uri: String): ExternalPdfReading?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun saveExternalPdfReading(reading: ExternalPdfReading)
+
+    @Query("DELETE FROM external_pdf_history WHERE uri = :uri")
+    abstract suspend fun deleteExternalPdfReading(uri: String)
+
     @Query(ShelfColumns + " LEFT JOIN reading_state s ON b.bookId = s.bookId")
     abstract fun library(): Flow<List<ShelfBook>>
 
@@ -317,9 +341,10 @@ internal abstract class LibraryDao {
         locator: String?,
         section: String?,
         progression: Double?,
+        opened: Boolean = locator == null,
     ) {
         insertReadingState(ReadingState(bookId, now))
-        touchReadingState(bookId, now, opened = locator == null)
+        touchReadingState(bookId, now, opened)
         if (locator != null) {
             updateCheckpoint(bookId, locator, section, progression, now)
         }
@@ -327,12 +352,16 @@ internal abstract class LibraryDao {
 }
 
 @Database(
-    entities = [Book::class, ImportedFile::class, ReadingState::class, Bookmark::class, Highlight::class, PaginationCacheEntry::class],
-    version = 6,
+    entities = [
+        Book::class, ImportedFile::class, ReadingState::class, Bookmark::class, Highlight::class,
+        PaginationCacheEntry::class, ExternalPdfReading::class,
+    ],
+    version = 7,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7),
     ],
 )
 internal abstract class LibraryDatabase : RoomDatabase() {

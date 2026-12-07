@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,13 +26,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.artemis.ebookreader.R
+import com.artemis.ebookreader.data.library.BookFormat
 import com.artemis.ebookreader.feature.library.LibraryViewModel
 import com.artemis.ebookreader.feature.reader.ReaderActivity
 import com.artemis.ebookreader.feature.settings.InstallOutcome
 import com.artemis.ebookreader.feature.settings.UpdatePresentation
+import com.artemis.ebookreader.pdf.reader.ExternalPdfActivity
+import com.artemis.ebookreader.pdf.reader.PdfReaderActivity
 import com.artemis.ebookreader.ui.theme.EBookReaderTheme
 import com.artemis.ebookreader.ui.theme.appColorScheme
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as EBookReaderApplication
@@ -79,13 +84,36 @@ class MainActivity : ComponentActivity() {
                     app.updates, activityState == Lifecycle.State.RESUMED && !readerActive,
                     ::requestUpdateInstall, ::openInstallPermission,
                 ) { onShowUpdate ->
-                    ReaderShell(library, app.readerAppearance, app.appAppearance, app.updates, onShowUpdate) { bookId ->
-                        val legacyTransition = if (Build.VERSION.SDK_INT < 34) {
-                            ActivityOptions.makeCustomAnimation(this, R.anim.reader_fade_in, R.anim.reader_hold).toBundle()
-                        } else null
-                        startActivity(ReaderActivity.intent(this, bookId), legacyTransition)
-                    }
+                    ReaderShell(
+                        library, app.readerAppearance, app.appAppearance, app.updates, onShowUpdate,
+                        onOpenExternalPdf = { startActivity(ExternalPdfActivity.historyIntent(this, it)) },
+                        onRemoveExternalPdf = app::removeExternalPdfReading,
+                        onOpen = ::openLibraryBook,
+                    )
                 }
+            }
+        }
+    }
+
+    private fun openLibraryBook(bookId: String) {
+        lifecycleScope.launch {
+            try {
+                if (app.library.formatOf(bookId) == BookFormat.Pdf) {
+                    val (uri, title) = app.library.importedPdf(bookId)
+                    startActivity(PdfReaderActivity.libraryIntent(this@MainActivity, bookId, uri, title))
+                } else {
+                    val legacyTransition = if (Build.VERSION.SDK_INT < 34) {
+                        ActivityOptions.makeCustomAnimation(
+                            this@MainActivity, R.anim.reader_fade_in, R.anim.reader_hold,
+                        ).toBundle()
+                    } else null
+                    startActivity(ReaderActivity.intent(this@MainActivity, bookId), legacyTransition)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("MainActivity", "Could not open library book", error)
+                Toast.makeText(this@MainActivity, R.string.book_missing, Toast.LENGTH_LONG).show()
             }
         }
     }

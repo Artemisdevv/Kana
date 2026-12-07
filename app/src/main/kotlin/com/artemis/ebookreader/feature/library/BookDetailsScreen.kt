@@ -161,7 +161,11 @@ internal fun BookDetailsScreen(
             }
             SettingsGroup(R.string.library_file_information) {
                 DetailValue(R.string.library_filename, filename ?: unavailable)
+                book.originalFilename?.takeIf { it != filename }?.let {
+                    DetailValue(R.string.library_original_filename, it)
+                }
                 DetailValue(R.string.library_file_format, format)
+                book.pdfPageCount?.let { DetailValue(R.string.library_pdf_page_count, it.toString()) }
                 shelf.fileSize?.takeIf { it > 0 }?.let {
                     DetailValue(R.string.library_sort_file_size, Formatter.formatFileSize(context, it))
                 }
@@ -170,7 +174,9 @@ internal fun BookDetailsScreen(
                 }
             }
             SettingsGroup(R.string.library_reading_information) {
-                entry?.chapter?.let { DetailValue(R.string.library_current_chapter, it) }
+                entry?.chapter?.let {
+                    DetailValue(if (book.pdfPageCount != null) R.string.library_pdf_current_page else R.string.library_current_chapter, it)
+                }
                 DetailValue(R.string.library_reading_progress, percentage)
                 val lastRead = shelf.lastReadAt?.let {
                     val date = Date(it)

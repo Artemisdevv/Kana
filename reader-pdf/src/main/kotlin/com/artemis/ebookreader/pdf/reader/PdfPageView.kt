@@ -1,4 +1,4 @@
-package com.artemis.ebookreader.pdf.debug
+package com.artemis.ebookreader.pdf.reader
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -18,6 +18,12 @@ internal class PdfPageView(context: Context) : View(context) {
     private var tiles: List<Tile> = emptyList()
     private val pageBounds = RectF()
     private val tileBounds = RectF()
+    private val searchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(105, 255, 196, 0) }
+    private val selectedSearchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 255, 112, 0) }
+    private var searchRects: List<RectF> = emptyList()
+    private var selectedRects: List<RectF> = emptyList()
+    private var searchPageWidth = 1f
+    private var searchPageHeight = 1f
 
     init { setBackgroundColor(Color.rgb(252, 251, 249)) }
 
@@ -37,6 +43,15 @@ internal class PdfPageView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun setSearchHighlights(all: List<RectF>, selected: List<RectF>, pageWidth: Float, pageHeight: Float) {
+        if (searchRects == all && selectedRects == selected && searchPageWidth == pageWidth && searchPageHeight == pageHeight) return
+        searchRects = all
+        selectedRects = selected
+        searchPageWidth = pageWidth.coerceAtLeast(1f)
+        searchPageHeight = pageHeight.coerceAtLeast(1f)
+        invalidate()
+    }
+
     fun pageFrame(): RectF = RectF(pageBounds)
 
     override fun onDraw(canvas: Canvas) {
@@ -53,5 +68,19 @@ internal class PdfPageView(context: Context) : View(context) {
             )
             canvas.drawBitmap(tile.bitmap, null, tileBounds, paint)
         }
+        val sx = pageBounds.width() / searchPageWidth
+        val sy = pageBounds.height() / searchPageHeight
+        searchRects.forEach { drawSearchRect(canvas, it, sx, sy, searchPaint) }
+        selectedRects.forEach { drawSearchRect(canvas, it, sx, sy, selectedSearchPaint) }
+    }
+
+    private fun drawSearchRect(canvas: Canvas, source: RectF, sx: Float, sy: Float, paint: Paint) {
+        tileBounds.set(
+            pageBounds.left + source.left * sx,
+            pageBounds.top + source.top * sy,
+            pageBounds.left + source.right * sx,
+            pageBounds.top + source.bottom * sy,
+        )
+        canvas.drawRoundRect(tileBounds, 2f, 2f, paint)
     }
 }

@@ -3,6 +3,7 @@ package com.artemis.ebookreader.pdf
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.graphics.RectF
 
 /** Minimal engine boundary owned by the PDF module; no EPUB/Readium types cross it. */
 interface PdfDocumentSession : AutoCloseable {
@@ -19,7 +20,11 @@ interface PdfDocumentSession : AutoCloseable {
         tileWidth: Int,
         tileHeight: Int,
     ): Bitmap
+    /** Runs a case-insensitive native PDFium text search on one page and returns page-point rectangles. */
+    fun searchPage(query: String, pageIndex: Int): PdfSearchPageResult = PdfSearchPageResult(0, emptyList())
 }
+
+data class PdfSearchPageResult(val matchCount: Int, val matches: List<List<RectF>>)
 
 data class PdfPageSize(val widthPoints: Float, val heightPoints: Float)
 

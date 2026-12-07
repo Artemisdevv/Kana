@@ -1,6 +1,7 @@
 package com.artemis.ebookreader.app
 
 import android.app.Activity
+import android.net.Uri
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -122,6 +123,8 @@ internal fun ReaderShell(
     appAppearance: ApplicationThemeSettings,
     updates: UpdateController,
     onShowUpdate: () -> Unit,
+    onOpenExternalPdf: (Uri) -> Unit,
+    onRemoveExternalPdf: suspend (Uri) -> Unit,
     onOpen: (String) -> Unit,
 ) {
     var selectedDestination by rememberSaveable { mutableStateOf(PrimaryDestination.Home) }
@@ -182,6 +185,7 @@ internal fun ReaderShell(
     }
     val historyRemovedMessage = stringResource(R.string.history_removed)
     val historyUpdateFailedMessage = stringResource(R.string.history_update_failed)
+    val externalPdfUnavailableMessage = stringResource(R.string.history_external_pdf_unavailable)
     val undoLabel = stringResource(R.string.undo)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         when (uris.size) {
@@ -561,6 +565,24 @@ internal fun ReaderShell(
                                             wide = wide,
                                             onSearchChange = { historySearch = it },
                                             onOpen = onOpen,
+                                            onOpenExternal = { uri ->
+                                                try {
+                                                    onOpenExternalPdf(uri)
+                                                } catch (_: SecurityException) {
+                                                    scope.launch { snackbar.showSnackbar(externalPdfUnavailableMessage) }
+                                                }
+                                            },
+                                            onRemoveExternal = { uri ->
+                                                scope.launch {
+                                                    try {
+                                                        onRemoveExternalPdf(uri)
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (_: Exception) {
+                                                        snackbar.showSnackbar(historyUpdateFailedMessage)
+                                                    }
+                                                }
+                                            },
                                             onRemove = { bookId ->
                                                 scope.launch {
                                                     try {

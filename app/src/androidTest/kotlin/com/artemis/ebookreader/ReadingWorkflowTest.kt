@@ -3,6 +3,8 @@ package com.artemis.ebookreader
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.PointF
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.system.Os
 import android.view.View
 import androidx.fragment.app.FragmentContainerView
@@ -11,6 +13,14 @@ import androidx.lifecycle.withResumed
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.artemis.ebookreader.data.library.Book
+import com.artemis.ebookreader.data.library.BookFormat
+import com.artemis.ebookreader.data.library.ImportSummary
+import com.artemis.ebookreader.data.library.PdfLibraryIntegration
+import com.artemis.ebookreader.data.library.displayName
+import com.artemis.ebookreader.data.library.matchesSearch
+import com.artemis.ebookreader.data.preferences.BookDisplayName
+import com.artemis.ebookreader.pdf.reader.PdfReaderPreferences
+import com.artemis.ebookreader.pdf.reader.PdfReadingPosition
 import com.artemis.ebookreader.data.library.DeleteFailure
 import com.artemis.ebookreader.data.library.HighlightColor
 import com.artemis.ebookreader.data.library.ImportResult
@@ -38,6 +48,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
@@ -45,6 +56,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -108,6 +122,105 @@ class ReadingWorkflowTest {
         library.openBook(before.book.bookId).use {
             assertEquals(2, it.publication.readingOrder.size)
             assertNull(it.readingState)
+        }
+    }
+
+    @Test
+    fun pdfImportsShareTheLibraryAndRetainAnIndependentPageCheckpoint() = runBlocking {
+        files.mkdirs()
+        val report = File(files, "Report.pdf").apply {
+            writeBytes(pdf(info = "/Title (Field report) /Author (R. Author)", language = "fr-CA"))
+        }
+        val epub = File(files, "Existing.epub").apply { writeBytes(epub("Existing EPUB")) }
+        val unreadable = File(files, "Unavailable.pdf")
+        val corrupt = File(files, "Corrupt.pdf").apply { writeText("%PDF-1.4\nMissing pages") }
+        val uris = listOf(report, epub, unreadable, corrupt, report).map(Uri::fromFile)
+        assertEquals(ImportSummary(2, 1, 0, 2), library.importBooks(uris))
+        val entry = library.library.first().single { it.format == "pdf" }
+        val book = entry.book
+        assertEquals("Field report", book.title)
+        assertEquals("R. Author", book.authorLine)
+        assertEquals("fr-CA", book.language)
+        assertEquals(2, book.pdfPageCount)
+        assertEquals("Report.pdf", book.originalFilename)
+        assertEquals(report.length(), entry.fileSize)
+        assertTrue(entry.matchesSearch("PDF"))
+        assertTrue(entry.matchesSearch("author"))
+        assertEquals(BookFormat.Pdf, library.formatOf(book.bookId))
+        val thumbnail = BitmapFactory.decodeFile(library.cover(book.assetSha256).path)
+        assertNotNull(thumbnail)
+        assertEquals(512, thumbnail.width)
+        assertEquals(256, thumbnail.height)
+        thumbnail.recycle()
+        expect(BookProblem.Unsupported) { library.openBook(book.bookId).close() }
+        expect(BookProblem.Unsupported) { library.openPaginationPublication(book.assetSha256).close() }
+        assertTrue(library.library.first().single { it.book.bookId == book.bookId }.available)
+
+        val fallback = File(files, "Untitled fixture.pdf").apply { writeBytes(pdf()) }
+        assertEquals(ImportResult.Added, library.importBook(Uri.fromFile(fallback)))
+        val blank = library.library.first().single { it.book.sourceName == fallback.name }.book
+        assertEquals("Untitled fixture", blank.displayName(BookDisplayName.BookTitle))
+        assertEquals("", blank.authorLine)
+        assertNull(blank.language)
+
+        val point = PdfReadingPosition(page = 1, x = .34f, y = .65f, zoom = 2f)
+        val (_, token) = checkNotNull(library.pdfCheckpoint(book.bookId))
+        library.recordPdfReading(book.bookId, token, true, point, 2, 100)
+        assertEquals(book, library.history.first().single().book)
+        assertEquals(book, library.recent.first().single().book)
+        val details = checkNotNull(library.details(book.bookId).first())
+        assertEquals(point.progression(2), details.shelf.progression)
+        assertEquals(context.getString(R.string.library_pdf_page_position, 2, 2), details.chapter)
+        assertNull(database.paginationCacheDao().read(book.assetSha256, "any"))
+
+        database.close()
+        openDatabase()
+        assertEquals(point, library.pdfCheckpoint(book.bookId)?.first)
+        val reset = checkNotNull(library.resetReading(book.bookId))
+        library.recordPdfReading(book.bookId, token, false, point, 2, 200)
+        assertTrue(library.history.first().isEmpty())
+        library.undoReset(reset)
+        assertEquals(point, library.pdfCheckpoint(book.bookId)?.first)
+        assertNotNull(library.deleteBook(book.bookId))
+        assertFalse(library.cover(book.assetSha256).exists())
+        assertFalse(File(files, "books/${book.assetSha256}.pdf").exists())
+        assertTrue(library.history.first().isEmpty())
+        assertTrue(library.recent.first().isEmpty())
+    }
+
+    @Test
+    fun optInHistoryStoresOnlyTheSourceAndViewportAndHidesWhenDisabled() = runBlocking {
+        val preferences = PdfReaderPreferences(context)
+        val previous = preferences.externalHistory
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val dao = database.libraryDao()
+        val integration = PdfLibraryIntegration(context, library, dao, scope)
+        val uri = Uri.parse("content://invalid.kana.test/reading.pdf")
+        val point = PdfReadingPosition(1, .3f, .4f, 2.2f)
+        try {
+            preferences.externalHistory = false
+            checkNotNull(integration.pdfReadingSession(null, uri)).save(point, 3, "Reading.pdf")
+            withContext(Dispatchers.Main) { Unit }
+            assertNull(dao.externalPdfReading(uri.toString()))
+            assertTrue(library.externalPdfHistory.first().isEmpty())
+
+            preferences.externalHistory = true
+            checkNotNull(integration.pdfReadingSession(null, uri)).save(point, 3, "Reading.pdf")
+            val saved = withTimeout(5_000) { library.externalPdfHistory.first { it.size == 1 }.single() }
+            assertEquals(uri.toString(), saved.uri)
+            assertFalse(saved.ownsReadGrant)
+            assertEquals(point, integration.pdfReadingSession(null, uri)?.position)
+            assertTrue(library.library.first().isEmpty())
+            assertTrue(library.recent.first().isEmpty())
+
+            preferences.externalHistory = false
+            assertTrue(library.externalPdfHistory.first().isEmpty())
+            assertNull(integration.pdfReadingSession(null, uri)?.position)
+            integration.removeExternalReading(uri)
+            assertNull(dao.externalPdfReading(uri.toString()))
+        } finally {
+            scope.cancel()
+            preferences.externalHistory = previous
         }
     }
 
@@ -776,6 +889,38 @@ class ReadingWorkflowTest {
     }
 
     @Test
+    fun productionV6MigrationKeepsEpubReadingDataAndCache() = runBlocking {
+        database.close()
+        val digest = "d".repeat(64)
+        createLegacyDatabase(6) {
+            execSQL("INSERT INTO imported_files VALUES (?, 'epub', 10, 'PRESENT')", arrayOf(digest))
+            execSQL(
+                "INSERT INTO books VALUES ('legacy', ?, 'Existing book', '[]', 'en', NULL, NULL, 'Book.epub', 1)",
+                arrayOf(digest),
+            )
+            execSQL("INSERT INTO reading_state VALUES ('legacy', 200, 150, 'locator', 'Chapter', 0.5, NULL)")
+            execSQL("INSERT INTO bookmarks VALUES ('bookmark','legacy','key','locator','Chapter',NULL,100,0,NULL,NULL)")
+            execSQL(
+                "INSERT INTO highlights VALUES ('highlight','legacy','range','locator','Passage','Chapter','yellow','Note',100,150,0,0.5)",
+            )
+            execSQL("INSERT INTO pagination_cache VALUES (?, 'layout', '3,5,')", arrayOf(digest))
+        }
+        openDatabase()
+        val dao = database.libraryDao()
+        val book = library.history.first().single().book
+        assertEquals("Existing book", book.title)
+        assertEquals("en", book.language)
+        assertNull(book.pdfPageCount)
+        assertNull(book.originalFilename)
+        assertEquals("locator", dao.readingState(book.bookId)?.locator)
+        assertEquals(.5, dao.readingState(book.bookId)?.progression)
+        assertEquals("bookmark", dao.bookmarks(book.bookId).first().single().bookmarkId)
+        assertEquals("highlight", dao.highlights(book.bookId).first().single().highlightId)
+        assertEquals("3,5,", database.paginationCacheDao().read(digest, "layout"))
+        assertTrue(dao.externalPdfHistory().first().isEmpty())
+    }
+
+    @Test
     fun aResourceRetainedByTheWebViewRejectsReadsAfterPublicationClose() = runBlocking {
         val bytes = epub("Closed resource")
         assertEquals(ImportResult.Added, library.importBook("quit.epub") { bytes.inputStream() })
@@ -814,7 +959,7 @@ class ReadingWorkflowTest {
     @Test
     fun unreadableMissingAndCorruptFilesPreserveRecoverableState() = runBlocking {
         val broken = "Broken file".toByteArray()
-        expect(BookProblem.Unsupported) { library.importBook("document.pdf") { broken.inputStream() } }
+        expect(BookProblem.PdfCorrupt) { library.importBook("document.pdf") { broken.inputStream() } }
         expect(BookProblem.Corrupt) { library.importBook("broken.epub") { broken.inputStream() } }
         try {
             library.importBook("unreadable.epub") { throw IOException("Provider denied read") }
@@ -852,6 +997,26 @@ class ReadingWorkflowTest {
         } catch (failure: BookFailure) {
             assertEquals(problem, failure.problem)
         }
+    }
+
+    private fun pdf(info: String = "", language: String? = null): ByteArray {
+        val lang = language?.let { "/Lang ($it)" }.orEmpty()
+        val objects = listOf(
+            "<< /Type /Catalog /Pages 2 0 R $lang >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 400] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 800] >>",
+            "<< $info >>",
+        )
+        val content = StringBuilder("%PDF-1.4\n")
+        val offsets = objects.mapIndexed { index, entry ->
+            content.length.also { content.append("${index + 1} 0 obj\n$entry\nendobj\n") }
+        }
+        val table = content.length
+        content.append("xref\n0 6\n0000000000 65535 f \n")
+        offsets.forEach { content.append(String.format(Locale.ROOT, "%010d 00000 n \n", it)) }
+        content.append("trailer\n<< /Size 6 /Root 1 0 R /Info 5 0 R >>\nstartxref\n$table\n%%EOF\n")
+        return content.toString().toByteArray(Charsets.US_ASCII)
     }
 
     private fun epub(title: String, sharedSpine: Boolean = false): ByteArray {

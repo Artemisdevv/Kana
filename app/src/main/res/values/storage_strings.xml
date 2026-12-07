@@ -50,8 +50,8 @@
     <string name="storage_abandoned">Abandoned import files</string>
     <string name="storage_pending">Staged deletions</string>
     <string name="storage_unexpected">Unexpected files or catalog entries</string>
-    <string name="storage_missing_guidance">Reimport the same original EPUB to relink it and keep its reading data.</string>
-    <string name="storage_reimport">Reimport original EPUB</string>
+    <string name="storage_missing_guidance">Reimport the same original file to relink it and keep its reading data.</string>
+    <string name="storage_reimport">Reimport original file</string>
     <string name="storage_recovery_guidance">These files are kept for possible recovery.</string>
     <string name="storage_abandoned_guidance">Clear cache can remove eligible abandoned scratch files.</string>
     <string name="storage_pending_guidance">Kana checks staged deletions during recovery. Unresolved files are kept.</string>

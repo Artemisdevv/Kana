@@ -1,25 +1,39 @@
 package com.artemis.ebookreader.pdf.debug
 
 import android.content.Intent
+import com.artemis.ebookreader.pdf.reader.PdfReaderActivity
+import com.artemis.ebookreader.pdf.reader.PdfReaderPreferences
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiSelector
 import android.view.InputDevice
 import android.view.MotionEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class ZoomablePdfRecyclerViewTest {
+    @Before
+    fun startWithContinuousMode() {
+        PdfReaderPreferences(InstrumentationRegistry.getInstrumentation().targetContext).paginated = false
+    }
+
     @Test
     fun realMultiTouchPinchPreservesFocusAndSupportsPanAndDoubleTapReset() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val activity = instrumentation.startActivitySync(
-            Intent(context, PdfDebugActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        ) as PdfDebugActivity
+            Intent(context, PdfReaderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
         val device = UiDevice.getInstance(instrumentation)
+        val file = java.io.File.createTempFile("pdf-gestures", ".pdf", context.cacheDir)
+        instrumentation.context.assets.open("text.pdf").use { input -> file.outputStream().use(input::copyTo) }
         try {
+            instrumentation.runOnMainSync { activity.openForDiagnostics(android.net.Uri.fromFile(file)) }
+            assertTrue("Document should be laid out", device.findObject(UiSelector().text("Page 1 of 2")).waitForExists(5_000))
             val zoomSurface = device.findObject(UiSelector().description("PDF document pages"))
             assertTrue("Zoomable document surface must be on screen", zoomSurface.waitForExists(3_000))
             val bounds = zoomSurface.bounds
@@ -156,6 +170,7 @@ class ZoomablePdfRecyclerViewTest {
                 activity.doubleTapDocumentYForDiagnostics * activity.zoomScaleForDiagnostics + activity.translateYForDiagnostics, 2f)
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
+            file.delete()
         }
     }
 
@@ -164,8 +179,8 @@ class ZoomablePdfRecyclerViewTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val activity = instrumentation.startActivitySync(
-            Intent(context, PdfDebugActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        ) as PdfDebugActivity
+            Intent(context, PdfReaderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
         val device = UiDevice.getInstance(instrumentation)
         try {
             val zoomSurface = device.findObject(UiSelector().description("PDF document pages"))
@@ -222,8 +237,8 @@ class ZoomablePdfRecyclerViewTest {
             file.outputStream().use { input.copyTo(it) }
         }
         val activity = instrumentation.startActivitySync(
-            Intent(context, PdfDebugActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        ) as PdfDebugActivity
+            Intent(context, PdfReaderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
         val device = UiDevice.getInstance(instrumentation)
         fun awaitState(condition: () -> Boolean) {
             repeat(50) {
@@ -262,6 +277,8 @@ class ZoomablePdfRecyclerViewTest {
                 assertEquals(before.second, continuous.second, 0.002f)
                 assertEquals(before.third, continuous.third, 0.002f)
                 activity.setReadingModeForDiagnostics(true)
+                activity.setReadingModeForDiagnostics(false)
+                activity.setReadingModeForDiagnostics(true)
             }
             awaitState { activity.modeReadyForDiagnostics }
             instrumentation.runOnMainSync {
@@ -274,6 +291,176 @@ class ZoomablePdfRecyclerViewTest {
             instrumentation.runOnMainSync { activity.finish() }
             file.delete()
         }
+    }
+
+    @Test
+    fun searchResultsSurviveModeSwitchAndObsoleteResultsDoNotReturnAfterReplacement() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val textFile = java.io.File.createTempFile("pdf-search-text", ".pdf", context.cacheDir)
+        val scanFile = java.io.File.createTempFile("pdf-search-scan", ".pdf", context.cacheDir)
+        instrumentation.context.assets.open("text.pdf").use { input -> textFile.outputStream().use(input::copyTo) }
+        instrumentation.context.assets.open("scan-like-image.pdf").use { input -> scanFile.outputStream().use(input::copyTo) }
+        val activity = instrumentation.startActivitySync(
+            Intent(context, PdfReaderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
+        fun awaitState(condition: () -> Boolean) {
+            repeat(100) {
+                var ready = false
+                instrumentation.runOnMainSync { ready = condition() }
+                if (ready) return
+                Thread.sleep(25)
+            }
+            error("PDF search did not reach the expected state")
+        }
+        try {
+            instrumentation.runOnMainSync { activity.openForDiagnostics(android.net.Uri.fromFile(textFile)) }
+            awaitState { activity.readyForDiagnostics }
+            instrumentation.runOnMainSync { activity.searchForDiagnostics("fixture") }
+            instrumentation.runOnMainSync { activity.searchForDiagnostics("searchable") }
+            awaitState { activity.searchCompleteForDiagnostics }
+            instrumentation.runOnMainSync {
+                assertEquals("1 / 1", activity.searchCountForDiagnostics)
+                assertEquals(1, activity.searchMatchCountForDiagnostics)
+                assertEquals(1, activity.selectedSearchPageForDiagnostics)
+                activity.setReadingModeForDiagnostics(true)
+            }
+            awaitState { activity.modeReadyForDiagnostics }
+            instrumentation.runOnMainSync {
+                assertEquals(1, activity.selectedSearchPageForDiagnostics)
+                assertEquals("PAGINATED", activity.readingModeForDiagnostics)
+                activity.setReadingModeForDiagnostics(false)
+            }
+            awaitState { activity.modeReadyForDiagnostics }
+            instrumentation.runOnMainSync {
+                assertEquals(1, activity.selectedSearchPageForDiagnostics)
+                activity.searchForDiagnostics("page")
+                activity.openForDiagnostics(android.net.Uri.fromFile(scanFile))
+            }
+            awaitState { activity.readyForDiagnostics && activity.pageCountForDiagnostics == 1 }
+            Thread.sleep(150)
+            instrumentation.runOnMainSync {
+                assertEquals("", activity.searchCountForDiagnostics)
+                assertEquals(0, activity.searchMatchCountForDiagnostics)
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            textFile.delete()
+            scanFile.delete()
+        }
+    }
+
+    @Test
+    fun recreationRestoresZoomAndPositionOnSecondPage() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val file = java.io.File.createTempFile("pdf-recreate", ".pdf", context.cacheDir)
+        instrumentation.context.assets.open("text.pdf").use { input -> file.outputStream().use(input::copyTo) }
+        var activity = instrumentation.startActivitySync(
+            Intent(context, PdfReaderActivity::class.java)
+                .setData(android.net.Uri.fromFile(file))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
+        val original = activity
+        val device = UiDevice.getInstance(instrumentation)
+        try {
+            val surface = device.findObject(UiSelector().description("PDF document pages"))
+            awaitMain { activity.readyForDiagnostics }
+            instrumentation.runOnMainSync { activity.setReadingModeForDiagnostics(true) }
+            awaitMain { activity.modeReadyForDiagnostics }
+            val bounds = surface.bounds
+            assertTrue(device.swipe(bounds.right - 120, bounds.centerY(), bounds.left + 120, bounds.centerY(), 24))
+            awaitMain { activity.readingPointForDiagnostics().first == 1 }
+            device.waitForIdle()
+            injectTap(instrumentation, bounds.centerX() - 95f, bounds.centerY() + 95f, 0)
+            injectTap(instrumentation, bounds.centerX() - 95f, bounds.centerY() + 95f, 100)
+            awaitMain { activity.zoomScaleForDiagnostics == 1.8f }
+            var before = Triple(0, 0f, 0f)
+            instrumentation.runOnMainSync {
+                before = activity.readingPointForDiagnostics()
+                activity.recreate()
+            }
+            awaitMain {
+                val replacement = ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<PdfReaderActivity>().firstOrNull { it !== original }
+                if (replacement != null) activity = replacement
+                replacement != null && replacement.readyForDiagnostics && replacement.modeReadyForDiagnostics
+            }
+            instrumentation.runOnMainSync {
+                val after = activity.readingPointForDiagnostics()
+                assertEquals("PAGINATED", activity.readingModeForDiagnostics)
+                assertEquals(1.8f, activity.zoomScaleForDiagnostics, .01f)
+                assertEquals(before.first, after.first)
+                assertEquals(before.second, after.second, .005f)
+                assertEquals(before.third, after.third, .005f)
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            file.delete()
+        }
+    }
+
+    @Test
+    fun pinchChangesZoomWhileNativeSearchIsStillRunning() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val file = java.io.File.createTempFile("pdf-live-search", ".pdf", context.cacheDir)
+        val document = android.graphics.pdf.PdfDocument()
+        try {
+            val paint = android.graphics.Paint().apply { textSize = 20f }
+            repeat(1_500) { index ->
+                val page = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(612, 792, index + 1).create())
+                page.canvas.drawText("Searchable PDF page", 72f, 100f, paint)
+                document.finishPage(page)
+            }
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+        val activity = instrumentation.startActivitySync(
+            Intent(context, PdfReaderActivity::class.java).setData(android.net.Uri.fromFile(file))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
+        val device = UiDevice.getInstance(instrumentation)
+        val gestureWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            awaitMain { activity.readyForDiagnostics }
+            val surface = device.findObject(UiSelector().description("PDF document pages"))
+            val bounds = surface.bounds
+            val startX = bounds.width() * .12f
+            val growth = bounds.width() * .19f
+            val fingers = listOf(-1, 1).map { direction ->
+                Array(60) { step ->
+                    pointer(bounds.centerX() + direction * (startX + growth * step / 59f), bounds.centerY().toFloat())
+                }
+            }
+            instrumentation.runOnMainSync { activity.searchForDiagnostics("searchable") }
+            val gesture = gestureWorker.submit<Boolean> { surface.performMultiPointerGesture(fingers[0], fingers[1]) }
+            awaitMain { activity.searchRunningForDiagnostics && activity.zoomScaleForDiagnostics > 1.15f }
+            assertTrue(gesture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            awaitMain { activity.searchCompleteForDiagnostics }
+            instrumentation.runOnMainSync {
+                assertEquals(1_500, activity.searchMatchCountForDiagnostics)
+                assertTrue(activity.zoomScaleForDiagnostics > 1.15f)
+            }
+        } finally {
+            gestureWorker.shutdownNow()
+            instrumentation.runOnMainSync { activity.finish() }
+            file.delete()
+        }
+    }
+
+    private fun awaitMain(condition: () -> Boolean) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val deadline = android.os.SystemClock.uptimeMillis() + 8_000
+        do {
+            var ready = false
+            instrumentation.runOnMainSync { ready = condition() }
+            if (ready) return
+            android.os.SystemClock.sleep(20)
+        } while (android.os.SystemClock.uptimeMillis() < deadline)
+        error("PDF reader did not reach the expected state")
     }
 
     private fun pointer(x: Float, y: Float) = android.view.MotionEvent.PointerCoords().apply {

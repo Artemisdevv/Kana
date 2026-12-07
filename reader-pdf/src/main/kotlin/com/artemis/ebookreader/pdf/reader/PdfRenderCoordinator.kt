@@ -1,10 +1,13 @@
-package com.artemis.ebookreader.pdf.debug
+package com.artemis.ebookreader.pdf.reader
 
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.CancellationSignal
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.LruCache
 import com.artemis.ebookreader.pdf.PdfDocumentSession
 import com.artemis.ebookreader.pdf.PdfPageSize
@@ -18,8 +21,15 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** One PDFium worker, viewport-prioritized requests and a shared byte budget for pages and tiles. */
 internal class PdfRenderCoordinator(context: Context) {
-    data class OpenResult(val sizes: List<PdfPageSize>, val elapsedMs: Long)
-    data class Stats(val cachedBytes: Int, val cacheLimitBytes: Int, val renders: Long, val renderMs: Long)
+    data class OpenResult(val sizes: List<PdfPageSize>, val elapsedMs: Long, val title: String)
+    data class SearchUpdate(
+        val page: Int,
+        val matches: List<List<android.graphics.RectF>>,
+        val matchCount: Int = matches.size,
+        val completed: Boolean = false,
+        val error: Throwable? = null,
+        val elapsedMs: Long = 0L,
+    )
 
     data class RenderRequest(
         val page: Int,
@@ -33,19 +43,21 @@ internal class PdfRenderCoordinator(context: Context) {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val appContext = context.applicationContext
     private val sequence = AtomicLong()
     private val memoryClass = (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).memoryClass
+    private val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val cacheLimit = (memoryClass * 1024 * 1024 / 8).coerceIn(16 * 1024 * 1024, 64 * 1024 * 1024)
     private val bitmapPins = IdentityHashMap<Bitmap, Int>()
     private val pendingRecycle = java.util.Collections.newSetFromMap(IdentityHashMap<Bitmap, Boolean>())
     private val cache = object : LruCache<RenderRequest, Bitmap>(cacheLimit) {
         override fun sizeOf(key: RenderRequest, value: Bitmap): Int = value.allocationByteCount
         override fun entryRemoved(evicted: Boolean, key: RenderRequest, oldValue: Bitmap, newValue: Bitmap?) {
-            if (evicted && oldValue !== newValue) main.post { recycleIfUnpinned(oldValue) }
+            if (oldValue !== newValue) main.post { recycleIfUnpinned(oldValue) }
         }
     }
     private val worker = ThreadPoolExecutor(
-        1, 1, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue(),
+        0, 1, 10L, TimeUnit.SECONDS, PriorityBlockingQueue(),
     ) { runnable -> Thread(runnable, "pdfium-render").apply { priority = Thread.NORM_PRIORITY - 1 } }
     private val queued = LinkedHashMap<RenderRequest, RenderTask>()
     private var baseDesired = linkedMapOf<RenderRequest, Int>()
@@ -53,45 +65,66 @@ internal class PdfRenderCoordinator(context: Context) {
     @Volatile private var wanted = emptySet<RenderRequest>()
     @Volatile private var session: PdfDocumentSession? = null
     @Volatile private var generation = 0L
+    @Volatile private var searchGeneration = 0L
+    @Volatile private var openPageCount = 0
+    private var pendingOpen: CancellationSignal? = null
     private var renders = 0L
-    private var renderMs = 0L
-
-    fun open(context: Context, uri: android.net.Uri, callback: (Result<OpenResult>) -> Unit) {
-        val requestGeneration = synchronized(this) {
-            cache.evictAll()
-            ++generation
-        }
-        baseDesired.clear()
-        sharpDesired.clear()
-        scheduleDesired()
+    fun open(uri: Uri, title: String?, external: Boolean, callback: (Result<OpenResult>) -> Unit) {
+        val requestGeneration = invalidateDocument()
+        val signal = CancellationSignal()
+        pendingOpen = signal
         worker.execute(PriorityTask(2, sequence.getAndIncrement()) {
             if (generation != requestGeneration) return@PriorityTask
             val started = System.nanoTime()
-            try {
-                session?.close()
-                session = null
-                val opened = PdfiumDocumentOpener().open(context.applicationContext, uri)
-                val sizes = try {
-                    opened.pageSizes()
+            val result = runCatching {
+                closeSession()
+                val opened = PdfiumDocumentOpener().open(appContext, uri, external, signal)
+                try {
+                    val sizes = opened.pageSizes()
+                    signal.throwIfCanceled()
+                    val elapsedMs = (System.nanoTime() - started) / 1_000_000
+                    val displayName = title?.takeIf(String::isNotBlank) ?: displayName(uri, signal)
+                    signal.throwIfCanceled()
+                    session = opened
+                    openPageCount = sizes.size
+                    renders = 0
+                    OpenResult(sizes, elapsedMs, displayName)
                 } catch (error: Throwable) {
                     opened.close()
                     throw error
                 }
-                if (generation != requestGeneration) {
-                    opened.close()
-                } else {
-                    session = opened
-                    synchronized(this) { renders = 0; renderMs = 0 }
-                    main.post {
-                        if (generation == requestGeneration) callback(Result.success(
-                            OpenResult(sizes, (System.nanoTime() - started) / 1_000_000),
-                        ))
-                    }
+            }
+            main.post {
+                if (generation == requestGeneration) {
+                    pendingOpen = null
+                    callback(result)
                 }
-            } catch (error: Throwable) {
-                main.post { if (generation == requestGeneration) callback(Result.failure(error)) }
             }
         })
+    }
+
+    private fun invalidateDocument(): Long {
+        val requestGeneration = synchronized(this) {
+            cache.evictAll()
+            openPageCount = 0
+            ++searchGeneration
+            ++generation
+        }
+        pendingOpen?.cancel()
+        pendingOpen = null
+        baseDesired.clear()
+        sharpDesired.clear()
+        scheduleDesired()
+        return requestGeneration
+    }
+
+    private fun displayName(uri: Uri, signal: CancellationSignal): String {
+        val name = if (uri.scheme == "content") runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null, signal)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull() else null
+        return (name ?: uri.lastPathSegment?.substringAfterLast('/')).orEmpty()
+            .filterNot { it.isISOControl() }.take(200).trim().ifBlank { "Document.pdf" }
     }
 
     fun bitmap(page: Int, width: Int): Bitmap? = cache.get(RenderRequest(page, width))
@@ -137,17 +170,59 @@ internal class PdfRenderCoordinator(context: Context) {
         scheduleDesired()
     }
 
-    fun stats(): Stats = synchronized(this) { Stats(cache.size(), cacheLimit, renders, renderMs) }
+    /** Queue one page at a time at the lowest worker priority; visible renders can pass between pages. */
+    fun search(query: String, onUpdate: (SearchUpdate) -> Unit) {
+        val run = synchronized(this) { ++searchGeneration }
+        val documentRun = generation
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        if (query.isBlank()) {
+            main.post { if (searchGeneration == run) onUpdate(SearchUpdate(-1, emptyList(), completed = true)) }
+            return
+        }
+        fun enqueuePage(page: Int) {
+            if (page >= openPageCount) {
+                main.post { if (generation == documentRun && searchGeneration == run) onUpdate(
+                    SearchUpdate(-1, emptyList(), completed = true, elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt),
+                ) }
+                return
+            }
+            worker.execute(PriorityTask(3, sequence.getAndIncrement()) {
+                if (generation != documentRun || searchGeneration != run) return@PriorityTask
+                try {
+                    val result = requireNotNull(session).searchPage(query, page)
+                    main.post {
+                        if (generation == documentRun && searchGeneration == run) {
+                            onUpdate(SearchUpdate(page, result.matches, matchCount = result.matchCount))
+                            enqueuePage(page + 1)
+                        }
+                    }
+                } catch (error: Throwable) {
+                    main.post {
+                        if (generation == documentRun && searchGeneration == run) {
+                            onUpdate(SearchUpdate(page, emptyList(), completed = true, error = error))
+                        }
+                    }
+                }
+            })
+        }
+        enqueuePage(0)
+    }
+
+    fun cancelSearch() { synchronized(this) { ++searchGeneration } }
+
+    fun closeDocument() {
+        invalidateDocument()
+        worker.execute(PriorityTask(0, sequence.getAndIncrement(), ::closeSession))
+    }
+
+    private fun closeSession() {
+        val previous = session
+        session = null
+        previous?.close()
+    }
 
     fun shutdown() {
-        synchronized(this) {
-            ++generation
-            cache.evictAll()
-        }
-        baseDesired.clear()
-        sharpDesired.clear()
-        scheduleDesired()
-        worker.execute(PriorityTask(2, sequence.getAndIncrement()) { session?.close(); session = null })
+        closeDocument()
         worker.shutdown()
     }
 
@@ -182,7 +257,6 @@ internal class PdfRenderCoordinator(context: Context) {
         val requestGeneration = generation
         lateinit var task: RenderTask
         task = RenderTask(priority, sequence.getAndIncrement()) {
-            val startedAt = System.nanoTime()
             try {
                 if (generation != requestGeneration || isCached(request)) return@RenderTask
                 val activeSession = session ?: return@RenderTask
@@ -192,13 +266,14 @@ internal class PdfRenderCoordinator(context: Context) {
                         request.tileWidth, request.tileHeight,
                     )
                 } else activeSession.renderPage(request.page, request.width)
-                val elapsed = (System.nanoTime() - startedAt) / 1_000_000
                 val published = synchronized(this) {
                     if (queued[request] === task) queued.remove(request)
                     renders++
-                    renderMs += elapsed
                     if (generation == requestGeneration && request in wanted) {
                         cache.put(request, result)
+                        if (debuggable && (renders == 1L || renders % 16 == 0L)) {
+                            android.util.Log.d("PdfRender", "renders=$renders cacheBytes=${cache.size()} limitBytes=$cacheLimit")
+                        }
                         true
                     } else false
                 }
