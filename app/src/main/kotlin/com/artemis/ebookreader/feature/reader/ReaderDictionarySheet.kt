@@ -2,12 +2,14 @@ package com.artemis.ebookreader.feature.reader
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,9 +39,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.dictionary.DictionaryCredit
 import com.artemis.ebookreader.data.dictionary.DictionaryQuery
@@ -79,7 +83,11 @@ internal fun ReaderDictionarySheet(
     var onlineRequest by remember(query) { mutableIntStateOf(0) }
     var expandedGroups by remember(query) { mutableStateOf(emptySet<DefinitionGroup>()) }
     val offlineEntries = (offline as? DictionaryResult.Found)?.entries.orEmpty()
+    val onlineEntries = (online as? DictionaryResult.Found)?.entries.orEmpty()
     val resolvedWord = offlineEntries.map { it.word }.distinct().singleOrNull()?.takeUnless { it == query?.key }
+    val headerWord = resolvedWord ?: query?.selection ?: stringResource(R.string.dictionary_title)
+    val headerPhonetics = (offlineEntries + onlineEntries)
+        .firstOrNull { it.phonetics.isNotEmpty() }?.phonetics?.firstOrNull().orEmpty()
     val toggleGroup: (DefinitionGroup) -> Unit = { group ->
         expandedGroups = if (group in expandedGroups) expandedGroups - group else expandedGroups + group
     }
@@ -112,11 +120,24 @@ internal fun ReaderDictionarySheet(
                 modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = resolvedWord ?: query?.selection ?: stringResource(R.string.dictionary_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = headerWord,
+                        style = MaterialTheme.typography.headlineLarge,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    if (headerPhonetics.isNotEmpty()) {
+                        Text(
+                            text = headerPhonetics,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
                 IconButton(onClick = {
                     scope.launch {
                         sheetState.hide()
@@ -126,143 +147,224 @@ internal fun ReaderDictionarySheet(
                     Icon(painterResource(R.drawable.ic_close_search), stringResource(R.string.close))
                 }
             }
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 28.dp),
             ) {
                 if (query == null) {
-                    item { DictionaryNote(stringResource(R.string.dictionary_select_word)) }
+                    DictionaryNote(stringResource(R.string.dictionary_select_word))
                 } else {
                     val headingWord = resolvedWord ?: query.key
-                    item { Text(stringResource(R.string.dictionary_offline_source), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
                     dictionaryResults(
-                        offline, headingWord, online = false,
+                        offline, headingWord, headerPhonetics, online = false,
                         expandedGroups = expandedGroups, toggleGroup = toggleGroup,
                     )
-                    item { HorizontalDivider() }
+                    if (offlineEntries.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.dictionary_wordnet),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Normal,
+                            ),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(20.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    Spacer(modifier = Modifier.height(20.dp))
                     if (automatic != true && onlineRequest == 0) {
-                        item {
-                            Column {
-                                TextButton(onClick = { onlineRequest++ }) {
-                                    Text(stringResource(R.string.dictionary_search_online))
-                                }
-                                if (automatic == false) DictionaryNote(stringResource(R.string.dictionary_online_disabled))
-                                DictionaryNote(stringResource(R.string.dictionary_online_privacy))
+                        Column {
+                            TextButton(onClick = { onlineRequest++ }) {
+                                Text(stringResource(R.string.dictionary_search_online))
                             }
+                            if (automatic == false) {
+                                DictionaryNote(stringResource(R.string.dictionary_online_disabled))
+                            }
+                            Text(
+                                stringResource(R.string.dictionary_online_privacy),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                            )
                         }
                     } else {
-                        item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_language),
+                                contentDescription = stringResource(R.string.dictionary_online),
+                                modifier = Modifier.width(16.dp).height(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Text(
-                                stringResource(R.string.dictionary_online_source),
-                                style = MaterialTheme.typography.titleMedium,
+                                text = stringResource(R.string.dictionary_online_lookup),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.Medium,
+                                ),
                                 modifier = Modifier.semantics { heading() },
                             )
                         }
-                        item { DictionaryNote(stringResource(R.string.dictionary_online_privacy)) }
+                        Text(
+                            stringResource(R.string.dictionary_online_privacy),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Normal,
+                            ),
+                        )
                         dictionaryResults(
-                            suppressDuplicateOnlineSenses(offline, online), headingWord, online = true,
+                            suppressDuplicateOnlineSenses(offline, online), headingWord, headerPhonetics, online = true,
                             expandedGroups = expandedGroups, toggleGroup = toggleGroup,
                         )
                         if (online == DictionaryResult.Unavailable || online == DictionaryResult.RateLimited) {
-                            item {
-                                TextButton(onClick = {
-                                    online = null
-                                    onlineRequest++
-                                }) { Text(stringResource(R.string.dictionary_retry_online)) }
-                            }
+                            TextButton(onClick = {
+                                online = null
+                                onlineRequest++
+                            }) { Text(stringResource(R.string.dictionary_retry_online)) }
                         }
                     }
-                    item {
-                        DictionaryFooter(
-                            onlineRequested = automatic == true || onlineRequest > 0,
-                            credits = (online as? DictionaryResult.Found)?.entries.orEmpty()
-                                .flatMap { it.credits }.distinct(),
-                        )
-                    }
+                    DictionaryFooter(
+                        onlineRequested = automatic == true || onlineRequest > 0,
+                        credits = (online as? DictionaryResult.Found)?.entries.orEmpty()
+                            .flatMap { it.credits }.distinct(),
+                    )
                 }
             }
         }
     }
 }
 
-private fun LazyListScope.dictionaryResults(
+@Composable
+private fun dictionaryResults(
     result: DictionaryResult?,
     headingWord: String,
+    headerPhonetics: String,
     online: Boolean,
     expandedGroups: Set<DefinitionGroup>,
     toggleGroup: (DefinitionGroup) -> Unit,
 ) {
     when (result) {
-        null -> item { DictionaryNote(stringResource(R.string.dictionary_looking_up)) }
-        DictionaryResult.Missing -> item {
-            DictionaryNote(stringResource(if (online) R.string.dictionary_online_missing else R.string.dictionary_offline_missing))
-        }
-        DictionaryResult.Unavailable -> item {
-            DictionaryNote(stringResource(if (online) R.string.dictionary_online_unavailable else R.string.dictionary_offline_unavailable))
-        }
-        DictionaryResult.RateLimited -> item { DictionaryNote(stringResource(R.string.dictionary_online_rate_limited)) }
-        DictionaryResult.DuplicatesOnly -> item { DictionaryNote(stringResource(R.string.dictionary_online_duplicates)) }
+        null -> Text(
+            stringResource(R.string.dictionary_looking_up),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        DictionaryResult.Missing -> Text(
+            stringResource(if (online) R.string.dictionary_online_missing else R.string.dictionary_offline_missing),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        DictionaryResult.Unavailable -> Text(
+            stringResource(if (online) R.string.dictionary_online_unavailable else R.string.dictionary_offline_unavailable),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        DictionaryResult.RateLimited -> Text(
+            stringResource(R.string.dictionary_online_rate_limited),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        DictionaryResult.DuplicatesOnly -> Text(
+            stringResource(R.string.dictionary_online_duplicates),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
         is DictionaryResult.Contraction -> {
-            item { DictionaryNote(stringResource(R.string.dictionary_contraction_expansions)) }
-            items(result.expansions.size) { index ->
-                Text(result.expansions[index], style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(R.string.dictionary_contraction_expansions),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            for (expansion in result.expansions) {
+                Text(expansion, style = MaterialTheme.typography.bodyLarge)
             }
         }
         is DictionaryResult.Components -> {
-            item { DictionaryNote(stringResource(R.string.dictionary_components_note)) }
-            if (result.likeSuffix) item { DictionaryNote(stringResource(R.string.dictionary_like_suffix)) }
+            Text(
+                stringResource(R.string.dictionary_components_note),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (result.likeSuffix) {
+                Text(
+                    stringResource(R.string.dictionary_like_suffix),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             dictionaryResults(
-                DictionaryResult.Found(result.entries), headingWord, online,
+                DictionaryResult.Found(result.entries), headingWord, headerPhonetics, online,
                 expandedGroups, toggleGroup,
             )
         }
         is DictionaryResult.Found -> for ((entryIndex, entry) in result.entries.withIndex()) {
-            val showWord = entry.word != headingWord || result.entries.any { it.word != entry.word }
-            if (showWord || entry.phonetics.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (showWord) {
-                            Text(
-                                entry.word,
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                        }
-                        if (entry.phonetics.isNotEmpty()) DictionaryNote(entry.phonetics.joinToString("  "))
+            val showWord = entry.word != headingWord
+            val entryPhonetics = entry.phonetics.filter { it != headerPhonetics }
+            if (showWord || entryPhonetics.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (showWord) {
+                        Text(
+                            entry.word,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                    }
+                    if (entryPhonetics.isNotEmpty()) {
+                        Text(
+                            entryPhonetics.joinToString("  "),
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
+                Spacer(modifier = Modifier.height(12.dp))
             val groups = entry.meanings.groupBy { it.partOfSpeech }.entries
             for ((groupIndex, groupMeanings) in groups.withIndex()) {
                 val (part, meanings) = groupMeanings
                 val groupKey = "dictionary:$online:$entryIndex:$groupIndex"
                 if (part != null) {
-                    item(key = "$groupKey:part") {
-                        Text(
-                            part,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontStyle = FontStyle.Italic,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                    }
+                    Text(
+                        part,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontStyle = FontStyle.Italic,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
                 val senses = meanings.flatMap { it.senses }
                 val group = DefinitionGroup(online, entryIndex, part)
                 val expanded = group in expandedGroups
-                items(
-                    count = if (expanded) senses.size else minOf(senses.size, COLLAPSED_DEFINITION_COUNT),
-                    key = { index -> "$groupKey:$index" },
-                ) { index ->
+                val showNumber = senses.size > 1
+                val count = if (expanded) senses.size else minOf(senses.size, COLLAPSED_DEFINITION_COUNT)
+                for (index in 0 until count) {
+                    if (index > 0) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
                     val sense = senses[index]
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            stringResource(R.string.dictionary_number, index + 1),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (showNumber) {
+                            Text(
+                                stringResource(R.string.dictionary_number, index + 1),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(sense.definition, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                sense.definition,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
                             sense.examples.firstOrNull()?.let { example ->
                                 Text(
                                     example,
@@ -276,13 +378,15 @@ private fun LazyListScope.dictionaryResults(
                     }
                 }
                 if (senses.size > COLLAPSED_DEFINITION_COUNT) {
-                    item(key = "$groupKey:toggle") {
-                        TextButton(onClick = { toggleGroup(group) }) {
-                            val label = if (expanded) R.string.dictionary_show_less else R.string.dictionary_show_more
-                            Text(stringResource(label))
-                        }
+                    TextButton(onClick = { toggleGroup(group) }) {
+                        Text(
+                            stringResource(if (expanded) R.string.dictionary_show_less else R.string.dictionary_show_more),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }

@@ -31,6 +31,7 @@
     <string name="dictionary_like_suffix">The suffix “-like” can mean “resembling.”</string>
     <string name="dictionary_search_online">Search online</string>
     <string name="dictionary_online">Online definitions</string>
+    <string name="dictionary_online_lookup">Online lookup</string>
     <string name="dictionary_online_provider">Free Dictionary API</string>
     <string name="dictionary_online_privacy">Sends this word or phrase to Free Dictionary API.</string>
     <string name="dictionary_online_missing">No online definition found.</string>
