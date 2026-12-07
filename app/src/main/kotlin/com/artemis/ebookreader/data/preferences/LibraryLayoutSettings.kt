@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.artemis.ebookreader.data.library.BookFormat
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,7 +29,10 @@ internal data class LibraryOrganization(
     val displayName: BookDisplayName = BookDisplayName.Filename,
     val sortBy: LibrarySortBy = LibrarySortBy.Name,
     val sortOrder: LibrarySortOrder = LibrarySortOrder.Ascending,
-)
+    val fileTypes: Set<BookFormat> = BookFormat.entries.toSet(),
+) {
+    val filtersByFileType get() = fileTypes.size < BookFormat.entries.size
+}
 
 internal data class LibraryLayout(
     val mode: LibraryViewMode = LibraryViewMode.Grid,
@@ -59,6 +64,7 @@ internal class LibraryLayoutSettings(private val store: DataStore<Preferences>, 
                 displayName = BookDisplayName.entries.find { it.key == values[DisplayName] } ?: defaults.displayName,
                 sortBy = LibrarySortBy.entries.find { it.key == values[SortBy] } ?: defaults.sortBy,
                 sortOrder = LibrarySortOrder.entries.find { it.key == values[SortOrder] } ?: defaults.sortOrder,
+                fileTypes = values.fileTypes(),
             )
         }
         .stateIn(scope, SharingStarted.Eagerly, initialValue = null)
@@ -75,6 +81,16 @@ internal class LibraryLayoutSettings(private val store: DataStore<Preferences>, 
         store.edit { it[SortOrder] = order.key }
     }
 
+    suspend fun setFileTypeIncluded(format: BookFormat, included: Boolean) {
+        store.edit { values ->
+            val current = values.fileTypes()
+            val updated = if (included) current + format else current - format
+            if (updated.isNotEmpty() && updated != current) {
+                values[FileTypes] = updated.mapTo(mutableSetOf(), BookFormat::extension)
+            }
+        }
+    }
+
     suspend fun setMode(mode: LibraryViewMode) {
         store.edit { it[ViewMode] = mode.key }
     }
@@ -84,11 +100,16 @@ internal class LibraryLayoutSettings(private val store: DataStore<Preferences>, 
         store.edit { it[Columns] = columns }
     }
 
+    private fun Preferences.fileTypes(): Set<BookFormat> =
+        this[FileTypes].orEmpty().mapNotNullTo(mutableSetOf(), BookFormat::fromStorage)
+            .ifEmpty { BookFormat.entries.toSet() }
+
     private companion object {
         val ViewMode = stringPreferencesKey("library_view_mode")
         val Columns = intPreferencesKey("library_grid_columns")
         val DisplayName = stringPreferencesKey("library_book_display_name")
         val SortBy = stringPreferencesKey("library_sort_by")
         val SortOrder = stringPreferencesKey("library_sort_order")
+        val FileTypes = stringSetPreferencesKey("library_file_types")
     }
 }

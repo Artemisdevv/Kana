@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.artemis.ebookreader.R
+import com.artemis.ebookreader.data.library.BookFormat
 import com.artemis.ebookreader.data.library.ImportResult
 import com.artemis.ebookreader.data.library.ImportSummary
 import com.artemis.ebookreader.data.library.DeleteFailure
@@ -13,7 +14,6 @@ import com.artemis.ebookreader.data.library.ExportCancelled
 import com.artemis.ebookreader.data.library.DeleteResult
 import com.artemis.ebookreader.data.library.LibraryRepository
 import com.artemis.ebookreader.data.library.ReadingReset
-import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.preferences.BookDisplayName
 import com.artemis.ebookreader.data.preferences.LibraryLayoutSettings
 import com.artemis.ebookreader.data.preferences.LibrarySortBy
@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -65,10 +66,13 @@ internal class LibraryViewModel(
     // Start each query on first use and retain its latest result for the lifetime of the ViewModel.
     val books = repository.library.stateIn(viewModelScope, SharingStarted.Lazily, null)
     val history = repository.history.stateIn(viewModelScope, SharingStarted.Lazily, null)
+    val externalPdfHistory = repository.externalPdfHistory.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     val recent = repository.recent.stateIn(viewModelScope, SharingStarted.Lazily, null)
     val layout = layoutSettings.layout
     val organization = layoutSettings.organization
-    val sortedBooks = combine(books.filterNotNull(), organization.filterNotNull(), ::orderLibrary)
+    private val sorting = organization.filterNotNull()
+        .distinctUntilChangedBy { Triple(it.displayName, it.sortBy, it.sortOrder) }
+    val sortedBooks = combine(books.filterNotNull(), sorting, ::orderLibrary)
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
     fun cover(digest: String) = repository.cover(digest)
@@ -119,9 +123,10 @@ internal class LibraryViewModel(
         val selection = _selection.value?.takeIf { it.session == session } ?: return emptyList()
         val requested = requestedIds.toSet().intersect(selection.ids)
         val term = query.orEmpty().trim()
+        val fileTypes = organization.value?.fileTypes ?: return emptyList()
         // Eligibility uses the latest Room emission in case a rename or removal is still being sorted.
         val eligible = books.value.orEmpty().mapNotNullTo(mutableSetOf()) { shelf ->
-            shelf.book.bookId.takeIf { it in requested && shelf.available && shelf.book.matchesSearch(term) }
+            shelf.book.bookId.takeIf { it in requested && shelf.available && shelf.matchesLibraryFilters(term, fileTypes) }
         }
         return sortedBooks.value.orEmpty().mapNotNull { it.shelf.book.bookId.takeIf(eligible::contains) }
     }
@@ -302,6 +307,8 @@ internal class LibraryViewModel(
     fun setDisplayName(mode: BookDisplayName) = saveOrganization { layoutSettings.setDisplayName(mode) }
     fun setSortBy(sortBy: LibrarySortBy) = saveOrganization { layoutSettings.setSortBy(sortBy) }
     fun setSortOrder(order: LibrarySortOrder) = saveOrganization { layoutSettings.setSortOrder(order) }
+    fun setFileTypeIncluded(format: BookFormat, included: Boolean) =
+        savePreference(R.string.library_file_type_save_error) { layoutSettings.setFileTypeIncluded(format, included) }
 
     private fun saveLayout(change: suspend () -> Unit) {
         savePreference(R.string.library_layout_save_error, change)

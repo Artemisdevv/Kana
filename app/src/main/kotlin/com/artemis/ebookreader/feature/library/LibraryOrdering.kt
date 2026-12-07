@@ -3,13 +3,18 @@ package com.artemis.ebookreader.feature.library
 import android.icu.text.CollationKey
 import android.icu.text.Collator
 import android.icu.text.RuleBasedCollator
+import com.artemis.ebookreader.data.library.BookFormat
 import com.artemis.ebookreader.data.library.ShelfBook
 import com.artemis.ebookreader.data.library.displayName
+import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.preferences.LibraryOrganization
 import com.artemis.ebookreader.data.preferences.LibrarySortBy
 import com.artemis.ebookreader.data.preferences.LibrarySortOrder
 
 internal data class LibraryItem(val shelf: ShelfBook, val displayName: String?, val author: String)
+
+internal fun ShelfBook.matchesLibraryFilters(term: String, fileTypes: Set<BookFormat>): Boolean =
+    BookFormat.fromStorage(format) in fileTypes && matchesSearch(term)
 
 internal fun orderLibrary(books: List<ShelfBook>, preferences: LibraryOrganization): List<LibraryItem> {
     val collator = Collator.getInstance().apply {

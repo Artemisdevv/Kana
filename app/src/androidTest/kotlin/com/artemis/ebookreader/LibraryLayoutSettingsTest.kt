@@ -10,12 +10,14 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.unit.dp
 import com.artemis.ebookreader.app.MainActivity
 import com.artemis.ebookreader.data.library.Book
+import com.artemis.ebookreader.data.library.BookFormat
 import com.artemis.ebookreader.data.library.ImportedFile
 import com.artemis.ebookreader.data.library.LibraryDatabase
 import com.artemis.ebookreader.data.library.LibraryRepository
 import com.artemis.ebookreader.data.preferences.BookDisplayName
 import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.LibraryLayoutSettings
+import com.artemis.ebookreader.data.preferences.LibrarySortOrder
 import com.artemis.ebookreader.data.preferences.LibraryViewMode
 import com.artemis.ebookreader.feature.library.LibraryScreen
 import com.artemis.ebookreader.feature.library.LibraryViewModel
@@ -26,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -36,6 +39,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LibraryLayoutSettingsTest {
+    @Test
+    fun fileTypesDefaultToBothAndPersistWithoutAllowingAnEmptySelection() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.cacheDir, "${UUID.randomUUID()}.preferences_pb")
+        val epub = BookFormat.Epub
+        val pdf = BookFormat.Pdf
+        try {
+            withSettings(file) { settings ->
+                assertEquals(setOf(epub, pdf), settings.organization.first { it != null }?.fileTypes)
+                settings.setSortOrder(LibrarySortOrder.Descending)
+                settings.setFileTypeIncluded(epub, false)
+                settings.setFileTypeIncluded(pdf, false)
+                val preferences = settings.organization.first { it?.fileTypes == setOf(pdf) }
+                assertEquals(LibrarySortOrder.Descending, preferences?.sortOrder)
+            }
+            withSettings(file) { settings ->
+                assertEquals(setOf(pdf), settings.organization.first { it != null }?.fileTypes)
+                settings.setFileTypeIncluded(epub, true)
+                assertEquals(setOf(epub, pdf), settings.organization.first { it?.fileTypes?.size == 2 }?.fileTypes)
+                val removeEpub = async { settings.setFileTypeIncluded(epub, false) }
+                val removePdf = async { settings.setFileTypeIncluded(pdf, false) }
+                removeEpub.await()
+                removePdf.await()
+            }
+            withSettings(file) { settings ->
+                assertEquals(1, settings.organization.first { it != null }?.fileTypes?.size)
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test
     fun defaultGridAndAllColumnCountsPersistAcrossListAndReopen() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

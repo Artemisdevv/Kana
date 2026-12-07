@@ -80,6 +80,7 @@ internal fun BookRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Details(author.ifBlank { stringResource(R.string.unknown_author) })
+            if (book.book.pdfPageCount != null) Details("PDF")
             if (!book.available) Details(stringResource(R.string.file_missing_label))
         }
         if (selected != null && book.available) BookSelectionMark(selected)
@@ -136,16 +137,16 @@ internal fun forgetBookCover(cover: File) {
 
 @Composable
 internal fun BookCover(
-    cover: File,
+    cover: File?,
     available: Boolean,
     modifier: Modifier = Modifier,
     motion: BookCoverMotion? = null,
     fitWithin: DpSize = DpSize.Unspecified,
 ) {
-    val path = cover.path
-    var coverImage by remember(path, available) { mutableStateOf(coverCache.get(path)) }
+    val path = cover?.path
+    var coverImage by remember(path, available) { mutableStateOf(path?.let(coverCache::get)) }
     LaunchedEffect(path, available) {
-        if (coverImage == null) {
+        if (path != null && coverImage == null) {
             coverImage = withContext(Dispatchers.IO) {
                 coverCache.get(path) ?: BitmapFactory.decodeFile(path)?.asImageBitmap()?.also { coverCache.put(path, it) }
             }
@@ -190,4 +191,6 @@ internal fun bookProblemMessage(problem: BookProblem): Int = when (problem) {
     BookProblem.TooLarge -> R.string.book_too_large
     BookProblem.Unreadable -> R.string.book_unreadable
     BookProblem.Missing -> R.string.book_missing
+    BookProblem.PdfCorrupt -> R.string.book_pdf_corrupt
+    BookProblem.PdfPassword -> R.string.book_pdf_password
 }

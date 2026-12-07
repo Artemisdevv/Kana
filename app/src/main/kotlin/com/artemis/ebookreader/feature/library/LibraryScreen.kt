@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.ShelfBook
-import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.LibraryViewMode
 import com.artemis.ebookreader.ui.BookCover
@@ -89,6 +88,7 @@ internal fun LibraryScreen(
     onOpen: (String) -> Unit,
 ) {
     val books by library.sortedBooks.collectAsStateWithLifecycle()
+    val organization by library.organization.collectAsStateWithLifecycle()
     val selection by library.selection.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
@@ -106,8 +106,10 @@ internal fun LibraryScreen(
         }
     }
     val term = searchQuery.orEmpty().trim()
-    val filteredBooks = remember(books, term) {
-        if (term.isEmpty()) books else books?.filter { it.shelf.book.matchesSearch(term) }
+    val fileTypes = organization?.fileTypes
+    val filtersByFileType = organization?.filtersByFileType == true
+    val filteredBooks = remember(books, term, fileTypes) {
+        if (fileTypes == null) null else books?.filter { it.shelf.matchesLibraryFilters(term, fileTypes) }
     }
     val selectableIds = remember(filteredBooks) {
         filteredBooks.orEmpty().filter { it.shelf.available }.mapTo(mutableSetOf()) { it.shelf.book.bookId }
@@ -122,14 +124,14 @@ internal fun LibraryScreen(
             val total = books?.size
             val count = when {
                 total == null || filteredBooks == null -> null
-                searchQuery == null -> stringResource(R.string.library_total_count, total)
+                searchQuery == null && !filtersByFileType -> stringResource(R.string.library_total_count, total)
                 else -> stringResource(R.string.library_filtered_count, filteredBooks.size, total)
             }
             header(count, visibleSelection, selectableIds)
             if (total == null || filteredBooks == null) return@Column
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize()) {
                     AnimatedContent(
                         targetState = layout.mode,
                         modifier = Modifier.fillMaxSize(),
@@ -208,6 +210,9 @@ internal fun LibraryScreen(
                                                         BookSelectionMark(selected, Modifier.align(Alignment.TopEnd))
                                                     }
                                                 }
+                                                if (entry.book.pdfPageCount != null) {
+                                                    Text("PDF", style = MaterialTheme.typography.labelSmall)
+                                                }
                                             }
                                         }
                                     }
@@ -255,13 +260,15 @@ internal fun LibraryScreen(
                             }
                         }
                     }
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = filteredBooks.isEmpty(),
                         enter = fadeIn(Motion.standard(Motion.Panel)),
                         exit = fadeOut(Motion.standard(Motion.Feedback)),
                     ) {
                         if (total == 0) {
                             EmptyScreen(R.drawable.ic_book, R.string.library_empty_title, R.string.library_empty_body)
+                        } else if (filtersByFileType) {
+                            EmptyScreen(R.drawable.ic_search, R.string.library_no_search_results, R.string.library_file_type_empty_hint)
                         } else {
                             EmptyScreen(R.drawable.ic_search, R.string.library_no_search_results, R.string.library_no_search_results_hint)
                         }

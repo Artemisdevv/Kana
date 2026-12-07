@@ -16,6 +16,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MultiChoiceSegmentedButtonRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -31,11 +32,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
+import com.artemis.ebookreader.data.library.BookFormat
 import com.artemis.ebookreader.data.preferences.BookDisplayName
 import com.artemis.ebookreader.data.preferences.LibrarySortBy
 import com.artemis.ebookreader.data.preferences.LibrarySortOrder
@@ -115,8 +118,30 @@ internal fun LibrarySortOptions(library: LibraryViewModel) {
                 LibrarySortBy.FileSize -> if (ascending) R.string.library_sort_smallest else R.string.library_sort_largest
             },
         )
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+        SortHeading(R.string.library_file_type)
+        MultiChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            LibraryFileTypeOptions.forEachIndexed { index, (format, label) ->
+                val checked = format in preferences.fileTypes
+                val lastChecked = checked && preferences.fileTypes.size == 1
+                SegmentedButton(
+                    checked = checked,
+                    onCheckedChange = { if (!lastChecked) library.setFileTypeIncluded(format, it) },
+                    shape = SegmentedButtonDefaults.itemShape(index, LibraryFileTypeOptions.size),
+                    modifier = Modifier.semantics { if (lastChecked) disabled() },
+                ) {
+                    Text(stringResource(label))
+                }
+            }
+        }
     }
 }
+
+private val LibraryFileTypeOptions = listOf(
+    BookFormat.Epub to R.string.library_file_type_epub,
+    BookFormat.Pdf to R.string.library_file_type_pdf,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
