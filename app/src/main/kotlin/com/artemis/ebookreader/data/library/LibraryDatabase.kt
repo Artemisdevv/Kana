@@ -107,6 +107,7 @@ internal data class ShelfBook(
     val progression: Double?,
     val fileSize: Long?,
     val format: String,
+    val pdfCheckpoint: String? = null,
 )
 
 internal data class DetailsRecord(
@@ -117,7 +118,7 @@ internal data class DetailsRecord(
 
 private const val ShelfColumns = """
     SELECT b.*, (f.state = 'PRESENT') AS available, s.lastReadAt, s.section, s.progression,
-           f.byteLength AS fileSize, f.format
+           f.byteLength AS fileSize, f.format, CASE WHEN f.format = 'pdf' THEN s.locator END AS pdfCheckpoint
     FROM books b JOIN imported_files f ON b.assetSha256 = f.sha256
 """
 private const val HistoryOrder = " ORDER BY s.lastReadAt DESC, b.bookId ASC"
@@ -148,6 +149,7 @@ internal abstract class LibraryDao {
     @Query("""
         SELECT b.*, (f.state = 'PRESENT') AS available, s.lastReadAt, s.section, s.progression,
             f.byteLength AS fileSize, f.format, s.locator AS checkpoint,
+            CASE WHEN f.format = 'pdf' THEN s.locator END AS pdfCheckpoint,
             (SELECT COUNT(*) FROM bookmarks m WHERE m.bookId = b.bookId) AS bookmarkCount
         FROM books b JOIN imported_files f ON f.sha256 = b.assetSha256
         LEFT JOIN reading_state s ON b.bookId = s.bookId

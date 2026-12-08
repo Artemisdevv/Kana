@@ -88,7 +88,8 @@ internal enum class SettingsPage(
     @param:DrawableRes @get:DrawableRes val icon: Int,
 ) {
     Appearance(R.string.appearance, R.string.settings_appearance_summary, R.drawable.ic_contrast),
-    Reading(R.string.reading_preferences, R.string.settings_reading_summary, R.drawable.ic_book),
+    Reading(R.string.settings_epub_preferences, R.string.settings_reading_summary, R.drawable.ic_book),
+    Pdf(R.string.settings_pdf_preferences, R.string.settings_pdf_summary, R.drawable.ic_settings_document),
     Library(R.string.settings_library_preferences, R.string.settings_library_summary, R.drawable.ic_grid),
     Dictionary(R.string.dictionary_title, R.string.dictionary_settings_summary, R.drawable.ic_search),
     Backup(R.string.settings_backup, R.string.settings_coming_soon, R.drawable.ic_settings_backup),
@@ -137,6 +138,7 @@ internal fun SettingsScreen(
         when (page) {
             null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion, updateIndicator)
             SettingsPage.Appearance -> ApplicationAppearance(appAppearance, scope)
+            SettingsPage.Pdf -> PdfPreferences()
             SettingsPage.Library -> {
                 SettingsGroup(R.string.library_layout) {
                     LibraryLayoutOptions(libraryLayout, library::setViewMode, library::setGridColumns, showDividers = true, wide = wide)
@@ -218,7 +220,8 @@ internal fun SettingsDivider() {
 private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPage) -> Unit, version: String, updateIndicator: Boolean) {
     SettingsBrand(version)
     SettingsPageGroup(R.string.settings_preferences_group,
-        listOf(SettingsPage.Appearance, SettingsPage.Reading, SettingsPage.Library).map { it.entry(onOpenPage) }, selectedPage)
+        listOf(SettingsPage.Appearance, SettingsPage.Reading, SettingsPage.Pdf, SettingsPage.Library)
+            .map { it.entry(onOpenPage) }, selectedPage)
     SettingsPageGroup(R.string.settings_data_group, listOf(
         SettingsPage.Storage.entry(onOpenPage),
         SettingsEntry(SettingsPage.Backup.title, SettingsPage.Backup.summary, SettingsPage.Backup.icon),
@@ -320,9 +323,9 @@ private fun UpdateSettingsPage(updates: UpdateController, onShowUpdate: () -> Un
         checked = automatic, action = { updates.setAutomatic(!automatic) })))
 }
 
-private data class SettingsEntry(
+internal data class SettingsEntry(
     @param:StringRes val title: Int,
-    @param:StringRes val summary: Int,
+    @param:StringRes val summary: Int?,
     @param:DrawableRes val icon: Int,
     val page: SettingsPage? = null,
     val checked: Boolean? = null,
@@ -334,7 +337,7 @@ private fun SettingsPage.entry(onOpenPage: (SettingsPage) -> Unit): SettingsEntr
     SettingsEntry(title, summary, icon, this, action = { onOpenPage(this) })
 
 @Composable
-private fun SettingsPageGroup(
+internal fun SettingsPageGroup(
     @StringRes heading: Int,
     entries: List<SettingsEntry>,
     selectedPage: SettingsPage? = null,
@@ -351,7 +354,7 @@ private fun SettingsPageGroup(
             if (index > 0) SettingsDivider()
             ListItem(
                 headlineContent = { Text(stringResource(entry.title)) },
-                supportingContent = { Text(stringResource(entry.summary)) },
+                supportingContent = entry.summary?.let { summary -> { Text(stringResource(summary)) } },
                 leadingContent = { Icon(painterResource(entry.icon), contentDescription = null) },
                 trailingContent = entry.action?.let {
                     {

@@ -117,6 +117,10 @@
     <string name="history_empty_title">No reading history yet</string>
     <string name="history_empty_body">Books you open will appear here, with the most recent first.</string>
     <string name="reading_preferences">Reading preferences</string>
+    <string name="settings_epub_preferences">EPUB preferences</string>
+    <string name="settings_pdf_preferences">PDF preferences</string>
+    <string name="settings_pdf_summary">Reading mode, zoom and reader behavior</string>
+    <string name="settings_pdf_fullscreen">Fullscreen reading</string>
     <string name="appearance">Appearance</string>
     <string name="reader_theme">Reader Theme</string>
     <string name="reader_follow_system">Follow System</string>
@@ -209,10 +213,12 @@
     <string name="book_pdf_password">This PDF requires a password. Import an unlocked copy.</string>
     <string name="library_pdf_page_count">Pages</string>
     <string name="library_pdf_current_page">Current page</string>
+    <string name="library_unread">Unread</string>
     <string name="library_pdf_page_position">Page %1$d of %2$d</string>
     <string name="library_original_filename">Original filename</string>
     <string name="history_external_pdf">External PDF</string>
-    <string name="reader_external_pdf_history">Show external PDFs in History</string>
+    <string name="reader_external_pdf_history">External PDF history</string>
+    <string name="reader_external_pdf_history_summary">Remember PDFs opened from other apps in your reading history.</string>
     <string name="history_external_pdf_unavailable">Open this PDF again from its source to restore access.</string>
     <string name="book_corrupt">This EPUB could not be read. Try importing another copy.</string>
     <string name="book_protected">This EPUB uses unsupported copy protection.</string>

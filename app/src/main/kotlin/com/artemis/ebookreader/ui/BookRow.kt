@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.ShelfBook
+import com.artemis.ebookreader.data.library.isPdf
 import com.artemis.ebookreader.publication.BookProblem
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +81,7 @@ internal fun BookRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Details(author.ifBlank { stringResource(R.string.unknown_author) })
-            if (book.book.pdfPageCount != null) Details("PDF")
+            if (book.isPdf) Details(book.pdfLibraryLabel())
             if (!book.available) Details(stringResource(R.string.file_missing_label))
         }
         if (selected != null && book.available) BookSelectionMark(selected)

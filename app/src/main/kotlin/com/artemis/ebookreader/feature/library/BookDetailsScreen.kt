@@ -41,6 +41,9 @@ import com.artemis.ebookreader.ui.BookCover
 import com.artemis.ebookreader.ui.BookCoverMotion
 import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.readingPercentage
+import com.artemis.ebookreader.ui.label
+import com.artemis.ebookreader.data.library.isPdf
+import com.artemis.ebookreader.data.library.pdfPageProgress
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.map
@@ -74,10 +77,16 @@ internal fun BookDetailsScreen(
             Locale.forLanguageTag(tag).getDisplayName(locale).ifBlank { tag }
         }
     }
-    val progress = shelf.progression?.takeIf { it.isFinite() && it in 0.0..1.0 }
-        ?: if (shelf.lastReadAt == null) 0.0 else null
+    val pdf = shelf.pdfPageProgress()
+    val fraction = if (shelf.isPdf) pdf?.fraction else shelf.progression?.takeIf { it.isFinite() && it in 0.0..1.0 }
+    val progress = fraction ?: if (shelf.lastReadAt == null) 0.0 else null
     val unavailable = stringResource(R.string.library_metadata_unavailable)
-    val percentage = if (progress == null) unavailable else readingPercentage(progress)
+    val pageLabel = pdf?.label()
+    val progressLabel = when {
+        shelf.isPdf -> pageLabel ?: if (shelf.lastReadAt == null) stringResource(R.string.library_unread) else unavailable
+        progress == null -> unavailable
+        else -> readingPercentage(progress)
+    }
     val context = LocalContext.current
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -135,7 +144,7 @@ internal fun BookDetailsScreen(
                         if (progress != null) {
                             LinearProgressIndicator(progress = { progress.toFloat() }, modifier = Modifier.fillMaxWidth())
                         }
-                        Text(percentage, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                        Text(progressLabel, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                     }
                     if (!shelf.available) {
                         Text(
@@ -174,10 +183,12 @@ internal fun BookDetailsScreen(
                 }
             }
             SettingsGroup(R.string.library_reading_information) {
-                entry?.chapter?.let {
-                    DetailValue(if (book.pdfPageCount != null) R.string.library_pdf_current_page else R.string.library_current_chapter, it)
+                if (shelf.isPdf) {
+                    pageLabel?.let { DetailValue(R.string.library_pdf_current_page, it) }
+                } else {
+                    entry?.chapter?.let { DetailValue(R.string.library_current_chapter, it) }
                 }
-                DetailValue(R.string.library_reading_progress, percentage)
+                DetailValue(R.string.library_reading_progress, progressLabel)
                 val lastRead = shelf.lastReadAt?.let {
                     val date = Date(it)
                     stringResource(

@@ -23,6 +23,7 @@ class ShellNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation = instrumentation.uiAutomation
     private val appName get() = instrumentation.targetContext.getString(R.string.app_name)
+    private val epubPreferences get() = instrumentation.targetContext.getString(R.string.settings_epub_preferences)
     private var automaticChecksBeforeTest: Boolean? = null
 
     @Before
@@ -54,7 +55,7 @@ class ShellNavigationTest {
         )
         try {
             clickTab("Settings")
-            val preferences = awaitNode { it.isClickable && it.hasLabel("Reading preferences") }
+            val preferences = awaitNode { it.isClickable && it.hasLabel(epubPreferences) }
             assertTrue(preferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             awaitNode { it.text?.toString() == "Reader Theme" }
             val fontFamily = awaitNode { it.isClickable && it.hasLabel("Font family") }
@@ -89,7 +90,7 @@ class ShellNavigationTest {
         clickTab("Settings")
         awaitNode { it.isSelected && it.hasLabel("Settings") }
         awaitNode { it.text?.toString() == appName }
-        val readingPreferences = awaitNode { it.isClickable && it.hasLabel("Reading preferences") }
+        val readingPreferences = awaitNode { it.isClickable && it.hasLabel(epubPreferences) }
         assertNull(automation.rootInActiveWindow?.find { it.text?.toString() == "Fullscreen Reading" })
         assertTrue(readingPreferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
         awaitNode { it.text?.toString() == "Reader Theme" }
@@ -102,7 +103,7 @@ class ShellNavigationTest {
         awaitNode { it.text?.toString() == "Reader Theme" }
 
         automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
-        awaitNode { it.isClickable && it.hasLabel("Reading preferences") }
+        awaitNode { it.isClickable && it.hasLabel(epubPreferences) }
         val libraryPreferences = awaitNode { it.isClickable && it.hasLabel("Library preferences") }
         assertTrue(libraryPreferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
         val sortHeading = instrumentation.targetContext.getString(R.string.settings_library_sort)

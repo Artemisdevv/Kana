@@ -160,7 +160,7 @@ internal class LibraryRepository(
                 it.shelf.section?.takeUnless { name -> name.isBlank() || name == resourceName }
                     ?: position.title?.takeUnless(String::isBlank)
             }
-            BookDetails(it.shelf, if (it.shelf.format == BookFormat.Pdf.extension) it.shelf.section else chapter, it.bookmarkCount)
+            BookDetails(it.shelf, chapter, it.bookmarkCount)
         }
     }.flowOn(Dispatchers.Default)
 
@@ -632,14 +632,12 @@ internal class LibraryRepository(
     }
 
     suspend fun recordPdfReading(
-        bookId: String, generation: Long?, opened: Boolean, position: PdfReadingPosition, pageCount: Int, now: Long,
+        bookId: String, generation: Long?, opened: Boolean, position: PdfReadingPosition, now: Long,
     ) = readingGate.withLock {
         if (readingGenerations[bookId] != generation || dao.book(bookId) == null) return@withLock
         if ((dao.readingState(bookId)?.positionUpdatedAt ?: Long.MIN_VALUE) > now) return@withLock
         dao.recordReading(
-            bookId, now, position.encodePdfPosition(),
-            context.getString(com.artemis.ebookreader.R.string.library_pdf_page_position, position.page + 1, pageCount),
-            position.progression(pageCount),
+            bookId, now, position.encodePdfPosition(), section = null, progression = null,
             opened = opened,
         )
     }

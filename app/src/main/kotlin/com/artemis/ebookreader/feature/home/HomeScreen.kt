@@ -52,6 +52,9 @@ import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.lastReadLabel
 import com.artemis.ebookreader.ui.readingPercentage
+import com.artemis.ebookreader.ui.label
+import com.artemis.ebookreader.data.library.isPdf
+import com.artemis.ebookreader.data.library.pdfPageProgress
 import com.artemis.ebookreader.ui.transitionInput
 import java.io.File
 
@@ -131,7 +134,7 @@ private fun LazyListScope.recentBooks(
                 BookCover(library.cover(book.book.assetSha256), book.available, Modifier.size(width = 80.dp, height = 120.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     BookDetails(book, nameMode, featured = false)
-                    BookProgress(book.progression)
+                    BookProgress(book)
                 }
             }
             if (index < recent.lastIndex) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
@@ -165,7 +168,7 @@ private fun FeaturedBook(book: ShelfBook, nameMode: BookDisplayName, cover: File
                     BookDetails(book, nameMode, featured = true)
                 }
                 Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BookProgress(book.progression)
+                    BookProgress(book)
                     Button(onClick = onOpen, modifier = Modifier.align(Alignment.End).padding(top = 8.dp)) {
                         Text(stringResource(R.string.continue_book))
                     }
@@ -197,9 +200,11 @@ private fun BookDetails(book: ShelfBook, nameMode: BookDisplayName, featured: Bo
 }
 
 @Composable
-private fun BookProgress(progression: Double?) {
-    val progress = progression?.takeIf { it in 0.0..1.0 }
-    val label = if (progress == null) stringResource(R.string.progress_unavailable) else readingPercentage(progress)
+private fun BookProgress(book: ShelfBook) {
+    val pdf = book.pdfPageProgress()
+    val progress = if (book.isPdf) pdf?.fraction else book.progression?.takeIf { it in 0.0..1.0 }
+    val label = pdf?.label() ?: if (progress == null) stringResource(R.string.progress_unavailable)
+    else readingPercentage(progress)
     Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (progress != null) {
         val displayed = animateFloatAsState(progress.toFloat(), Motion.standard(), label = "Reading progress")

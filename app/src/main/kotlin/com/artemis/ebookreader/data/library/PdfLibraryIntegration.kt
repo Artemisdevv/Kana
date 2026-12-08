@@ -29,16 +29,40 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal fun PdfReadingPosition.encodePdfPosition(): String = "pdf:1:$page:$x:$y:$zoom"
+internal fun PdfReadingPosition.encodePdfPosition(): String =
+    if (currentPageIndex == page) "pdf:1:$page:$x:$y:$zoom"
+    else "pdf:2:$page:$x:$y:$zoom:$currentPageIndex"
 
 internal fun decodePdfPosition(value: String?): PdfReadingPosition? {
-    val parts = value?.split(':', limit = 6) ?: return null
-    if (parts.size != 6 || parts[0] != "pdf" || parts[1] != "1") return null
+    val parts = value?.split(':', limit = 7) ?: return null
+    if (parts.firstOrNull() != "pdf") return null
+    val hasCurrentPage = when (parts.getOrNull(1)) {
+        "1" -> false
+        "2" -> true
+        else -> return null
+    }
+    if (parts.size != (if (hasCurrentPage) 7 else 6)) return null
     val page = parts[2].toIntOrNull()?.takeIf { it >= 0 } ?: return null
     val x = parts[3].toFloatOrNull()?.takeIf { it in 0f..1f } ?: return null
     val y = parts[4].toFloatOrNull()?.takeIf { it in 0f..1f } ?: return null
     val zoom = parts[5].toFloatOrNull()?.takeIf { it in 0.8f..4f } ?: return null
-    return PdfReadingPosition(page, x, y, zoom)
+    val currentPage = if (hasCurrentPage) parts[6].toIntOrNull()?.takeIf { it >= 0 } ?: page else page
+    return PdfReadingPosition(page, x, y, zoom, currentPage)
+}
+
+internal val ShelfBook.isPdf: Boolean get() = format == BookFormat.Pdf.extension
+
+internal fun ShelfBook.pdfPageProgress(): PdfPageProgress? =
+    if (isPdf && lastReadAt != null) pdfPageProgress(pdfCheckpoint, book.pdfPageCount) else null
+
+internal data class PdfPageProgress(val page: Int, val total: Int) {
+    val fraction: Double get() = page.toDouble() / total
+}
+
+internal fun pdfPageProgress(checkpoint: String?, pageCount: Int?): PdfPageProgress? {
+    if (pageCount == null || pageCount <= 0) return null
+    val pageIndex = decodePdfPosition(checkpoint)?.currentPageIndex ?: return null
+    return PdfPageProgress(pageIndex.coerceAtMost(pageCount - 1) + 1, pageCount)
 }
 
 class PdfShareProvider : FileProvider()
@@ -72,8 +96,8 @@ internal class PdfLibraryIntegration(
 
     private suspend fun importedSession(bookId: String): PdfReadingSession? {
         val (position, generation) = library.pdfCheckpoint(bookId) ?: return null
-        return session(position) { checkpoint, count, _, time, opened ->
-            library.recordPdfReading(bookId, generation, opened, checkpoint, count, time)
+        return session(position) { checkpoint, _, _, time, opened ->
+            library.recordPdfReading(bookId, generation, opened, checkpoint, time)
         }
     }
 
@@ -92,7 +116,7 @@ internal class PdfLibraryIntegration(
         return withContext(NonCancellable) {
             val bookId = imported.book.bookId
             val (_, generation) = library.pdfCheckpoint(bookId) ?: throw BookFailure(BookProblem.Missing)
-            library.recordPdfReading(bookId, generation, true, position, pageCount, System.currentTimeMillis())
+            library.recordPdfReading(bookId, generation, true, position, System.currentTimeMillis())
             val session = importedSession(bookId) ?: throw BookFailure(BookProblem.Missing)
             val (libraryUri, _) = library.importedPdf(bookId)
             removeExternalReading(uri)

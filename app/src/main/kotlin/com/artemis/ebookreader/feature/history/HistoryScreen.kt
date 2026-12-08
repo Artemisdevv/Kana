@@ -52,12 +52,14 @@ import com.artemis.ebookreader.data.library.displayName
 import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.library.ShelfBook
 import com.artemis.ebookreader.data.library.ExternalPdfReading
-import com.artemis.ebookreader.data.library.decodePdfPosition
+import com.artemis.ebookreader.data.library.isPdf
+import com.artemis.ebookreader.data.library.pdfPageProgress
 import com.artemis.ebookreader.feature.library.LibraryViewModel
 import com.artemis.ebookreader.ui.BookCover
 import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.readingPercentage
+import com.artemis.ebookreader.ui.label
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -123,8 +125,8 @@ internal fun HistoryScreen(
                                     name = book.book.displayName(nameMode) ?: stringResource(R.string.untitled_book),
                                     cover = library.cover(book.book.assetSha256),
                                     available = book.available,
-                                    section = book.section,
-                                    progression = book.progression,
+                                    section = if (book.isPdf) book.pdfPageProgress()?.label() else book.section,
+                                    progression = book.progression.takeUnless { book.isPdf },
                                     lastReadAt = item.lastReadAt,
                                     onOpen = { onOpen(book.book.bookId) },
                                     onRemove = { onRemove(book.book.bookId) },
@@ -135,14 +137,15 @@ internal fun HistoryScreen(
                                 val record = item.record
                                 val uri = remember(record.uri) { Uri.parse(record.uri) }
                                 val progress = remember(record.checkpoint, record.pageCount) {
-                                    decodePdfPosition(record.checkpoint)?.progression(record.pageCount)
+                                    pdfPageProgress(record.checkpoint, record.pageCount)
                                 }
                                 HistoryRow(
                                     name = record.title,
                                     cover = null,
                                     available = true,
                                     section = stringResource(R.string.history_external_pdf),
-                                    progression = progress,
+                                    progression = null,
+                                    progressLabel = progress?.label(),
                                     lastReadAt = item.lastReadAt,
                                     onOpen = { onOpenExternal(uri) },
                                     onRemove = { onRemoveExternal(uri) },
@@ -239,6 +242,7 @@ private fun HistoryRow(
     onOpen: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier,
+    progressLabel: String? = null,
 ) {
     val context = LocalContext.current
     Row(modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -255,7 +259,7 @@ private fun HistoryRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val progress = progression?.takeIf { it in 0.0..1.0 }?.let { readingPercentage(it) }
+                val progress = progressLabel ?: progression?.takeIf { it in 0.0..1.0 }?.let { readingPercentage(it) }
                 val time = DateFormat.getTimeFormat(context).format(Date(lastReadAt))
                 val sectionLabel = section?.takeIf { label ->
                     label.isNotBlank() && (label.any(Char::isWhitespace) ||

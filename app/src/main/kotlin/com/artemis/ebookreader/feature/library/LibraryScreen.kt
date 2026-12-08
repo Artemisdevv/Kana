@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.ShelfBook
+import com.artemis.ebookreader.data.library.isPdf
 import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.LibraryViewMode
 import com.artemis.ebookreader.ui.BookCover
@@ -67,6 +68,7 @@ import com.artemis.ebookreader.ui.BookRow
 import com.artemis.ebookreader.ui.BookRowCoverHeight
 import com.artemis.ebookreader.ui.BookSelectionMark
 import com.artemis.ebookreader.ui.libraryBookGesture
+import com.artemis.ebookreader.ui.pdfLibraryLabel
 import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.transitionInput
@@ -210,8 +212,8 @@ internal fun LibraryScreen(
                                                         BookSelectionMark(selected, Modifier.align(Alignment.TopEnd))
                                                     }
                                                 }
-                                                if (entry.book.pdfPageCount != null) {
-                                                    Text("PDF", style = MaterialTheme.typography.labelSmall)
+                                                if (entry.isPdf) {
+                                                    Text(entry.pdfLibraryLabel(), style = MaterialTheme.typography.labelSmall)
                                                 }
                                             }
                                         }

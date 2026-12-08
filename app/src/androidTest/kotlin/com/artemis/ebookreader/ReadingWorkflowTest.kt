@@ -19,6 +19,9 @@ import com.artemis.ebookreader.data.library.PdfLibraryIntegration
 import com.artemis.ebookreader.data.library.displayName
 import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.preferences.BookDisplayName
+import com.artemis.ebookreader.data.library.PdfPageProgress
+import com.artemis.ebookreader.data.library.decodePdfPosition
+import com.artemis.ebookreader.data.library.pdfPageProgress
 import com.artemis.ebookreader.pdf.reader.PdfReaderPreferences
 import com.artemis.ebookreader.pdf.reader.PdfReadingPosition
 import com.artemis.ebookreader.data.library.DeleteFailure
@@ -165,19 +168,22 @@ class ReadingWorkflowTest {
 
         val point = PdfReadingPosition(page = 1, x = .34f, y = .65f, zoom = 2f)
         val (_, token) = checkNotNull(library.pdfCheckpoint(book.bookId))
-        library.recordPdfReading(book.bookId, token, true, point, 2, 100)
+        library.recordPdfReading(book.bookId, token, true, point, 100)
         assertEquals(book, library.history.first().single().book)
         assertEquals(book, library.recent.first().single().book)
         val details = checkNotNull(library.details(book.bookId).first())
-        assertEquals(point.progression(2), details.shelf.progression)
-        assertEquals(context.getString(R.string.library_pdf_page_position, 2, 2), details.chapter)
+        // Page-based progress: page index 1 (0-based) of 2 = page 2 of 2, the final page.
+        assertEquals(PdfPageProgress(2, 2), details.shelf.pdfPageProgress())
+        assertEquals(1.0, details.shelf.pdfPageProgress()!!.fraction, 0.0001)
+        // PDFs no longer store the page-position string as section/chapter.
+        assertNull(details.chapter)
         assertNull(database.paginationCacheDao().read(book.assetSha256, "any"))
 
         database.close()
         openDatabase()
         assertEquals(point, library.pdfCheckpoint(book.bookId)?.first)
         val reset = checkNotNull(library.resetReading(book.bookId))
-        library.recordPdfReading(book.bookId, token, false, point, 2, 200)
+        library.recordPdfReading(book.bookId, token, false, point, 200)
         assertTrue(library.history.first().isEmpty())
         library.undoReset(reset)
         assertEquals(point, library.pdfCheckpoint(book.bookId)?.first)
@@ -186,6 +192,51 @@ class ReadingWorkflowTest {
         assertFalse(File(files, "books/${book.assetSha256}.pdf").exists())
         assertTrue(library.history.first().isEmpty())
         assertTrue(library.recent.first().isEmpty())
+    }
+
+    @Test
+    fun pdfPageProgressReportsFirstPageFraction() = runBlocking {
+        files.mkdirs()
+        val report = File(files, "Report.pdf").apply {
+            writeBytes(pdf(info = "/Title (Field report) /Author (R. Author)", language = "fr-CA"))
+        }
+        assertEquals(ImportResult.Added, library.importBook(Uri.fromFile(report)))
+        val book = library.library.first().single { it.format == "pdf" }.book
+        assertEquals(2, book.pdfPageCount)
+
+        // Page index 0 (0-based) of 2 = page 1 of 2.
+        val point = PdfReadingPosition(page = 0, x = 0.1f, y = 0.2f, zoom = 1.5f)
+        val (_, token) = checkNotNull(library.pdfCheckpoint(book.bookId))
+        library.recordPdfReading(book.bookId, token, true, point, 100)
+
+        val details = checkNotNull(library.details(book.bookId).first())
+        assertEquals(PdfPageProgress(1, 2), details.shelf.pdfPageProgress())
+        assertEquals(0.5, details.shelf.pdfPageProgress()!!.fraction, 0.0001)
+        // Exact resume: position, zoom and pan preserved.
+        assertEquals(point, library.pdfCheckpoint(book.bookId)?.first)
+    }
+
+    @Test
+    fun pdfCheckpointDecodesLegacyFormatWithoutCurrentPageIndex() = runBlocking {
+        // Old format: "pdf:1:page:x:y:zoom" (6 parts, no currentPageIndex field).
+        val legacy = "pdf:1:1:0.34:0.65:2.0"
+        val position = decodePdfPosition(legacy)!!
+        assertEquals(1, position.page)
+        assertEquals(0.34f, position.x)
+        assertEquals(0.65f, position.y)
+        assertEquals(2f, position.zoom)
+        // Legacy format defaults currentPageIndex to page.
+        assertEquals(1, position.currentPageIndex)
+
+        // New format: "pdf:2:page:x:y:zoom:currentPageIndex" (7 parts).
+        val current = "pdf:2:1:0.34:0.65:2.0:0"
+        val currentPosition = decodePdfPosition(current)!!
+        assertEquals(0, currentPosition.currentPageIndex)
+
+        // Invalid formats are rejected.
+        assertNull(decodePdfPosition("pdf:3:1:0.34:0.65:2.0"))
+        assertNull(decodePdfPosition("pdf:1:1:0.34:0.65"))
+        assertNull(decodePdfPosition("not-a-checkpoint"))
     }
 
     @Test
