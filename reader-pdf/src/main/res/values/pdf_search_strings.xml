@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pdf_search_field">Find in document</string>
+    <string name="pdf_close_search">Close search</string>
+    <string name="pdf_clear_search">Clear search</string>
+    <string name="pdf_previous_match">Previous match</string>
+    <string name="pdf_next_match">Next match</string>
+    <string name="pdf_search_pending">Searching…</string>
+    <string name="pdf_search_partial">Searching… %1$d found</string>
+    <string name="pdf_search_empty">No matches</string>
+    <string name="pdf_search_error">Couldn’t search document</string>
+    <plurals name="pdf_search_result_count">
+        <item quantity="one">%1$d match</item>
+        <item quantity="other">%1$d matches</item>
+    </plurals>
+    <plurals name="pdf_search_selected_count">
+        <item quantity="one">%1$d of %2$d match</item>
+        <item quantity="other">%1$d of %2$d matches</item>
+    </plurals>
+    <string name="pdf_search_limited_count">%1$d of %2$d shown · %3$d matches</string>
+</resources>

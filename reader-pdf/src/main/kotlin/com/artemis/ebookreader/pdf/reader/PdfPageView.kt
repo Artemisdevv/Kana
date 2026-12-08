@@ -18,7 +18,7 @@ internal class PdfPageView(context: Context) : View(context) {
     private var tiles: List<Tile> = emptyList()
     private val pageBounds = RectF()
     private val tileBounds = RectF()
-    private val searchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(105, 255, 196, 0) }
+    private val searchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(105, 255, 223, 0) }
     private val selectedSearchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 255, 112, 0) }
     private var searchRects: List<RectF> = emptyList()
     private var selectedRects: List<RectF> = emptyList()

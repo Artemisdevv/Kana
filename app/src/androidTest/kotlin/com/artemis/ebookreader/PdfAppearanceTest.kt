@@ -63,11 +63,12 @@ class PdfAppearanceTest {
             withTimeout(5_000) { settings.appearance.first { it == appearance } }
         }
 
-        fun assertColors(toolbarColor: Int, landscape: Boolean = false): Rect {
+        fun assertColors(toolbarColor: Int, landscape: Boolean = false, searchFieldColor: Int? = null): Rect {
             val end = SystemClock.uptimeMillis() + 5_000
             var observed = "viewport unavailable"
             do {
-                val viewport = instrumentation.uiAutomation.rootInActiveWindow?.findDescription("PDF document pages")
+                val root = instrumentation.uiAutomation.rootInActiveWindow
+                val viewport = root?.findDescription("PDF document pages")
                 if (viewport != null) {
                     val bounds = Rect().also(viewport::getBoundsInScreen)
                     if (landscape && bounds.width() <= bounds.height()) {
@@ -79,8 +80,16 @@ class PdfAppearanceTest {
                         try {
                             val toolbar = screenshot.getPixel(bounds.left + 4, bounds.top - 12)
                             val page = screenshot.getPixel(bounds.centerX(), bounds.top + bounds.height() / 4)
-                            if (toolbar == toolbarColor && page == Color.MAGENTA) return bounds
-                            observed = "viewport $bounds, toolbar ${Integer.toHexString(toolbar)}, page ${Integer.toHexString(page)}"
+                            val field = if (searchFieldColor == null) null else root
+                                .findDescription(context.getString(PdfR.string.pdf_search_field))
+                                ?.let { Rect().also(it::getBoundsInScreen) }
+                            val fieldColor = field?.let { screenshot.getPixel(it.centerX(), it.top + 8) }
+                            if (toolbar == toolbarColor && page == Color.MAGENTA && fieldColor == searchFieldColor) {
+                                if (field != null) assertTrue(field.bottom < bounds.top)
+                                return bounds
+                            }
+                            observed = "viewport $bounds, toolbar ${Integer.toHexString(toolbar)}, " +
+                                "page ${Integer.toHexString(page)}, search field $field, color $fieldColor"
                         } finally {
                             screenshot.recycle()
                         }
@@ -138,6 +147,28 @@ class PdfAppearanceTest {
             val target = Rect().also(requireNotNull(button) { "Go to top did not appear in landscape" }::getBoundsInScreen)
             assertTrue(abs(target.centerX() - x) <= 1)
             assertTrue(target.bottom < viewport.bottom)
+
+            val search = requireNotNull(
+                automation.rootInActiveWindow?.findDescription(context.getString(PdfR.string.pdf_search_document)),
+            )
+            val searchAction = generateSequence(search) { it.parent }.first { it.isClickable }
+            assertTrue(searchAction.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertColors(
+                systemColors.surface.toArgb(), landscape = true,
+                searchFieldColor = systemColors.surfaceContainerHigh.toArgb(),
+            )
+            val amoled = fixedAppColors(theme, dark = true).withAmoledSurfaces()
+            setAppearance(AppAppearance(AppAppearanceMode.Dark, theme, amoledBlack = true))
+            assertColors(
+                amoled.surface.toArgb(), landscape = true,
+                searchFieldColor = amoled.surfaceContainerHigh.toArgb(),
+            )
+            val light = fixedAppColors(AppColorTheme.Ocean, dark = false)
+            setAppearance(AppAppearance(AppAppearanceMode.Light, AppColorTheme.Ocean))
+            assertColors(
+                light.surface.toArgb(), landscape = true,
+                searchFieldColor = light.surfaceContainerHigh.toArgb(),
+            )
         } finally {
             instrumentation.runOnMainSync {
                 ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)

@@ -320,7 +320,7 @@ class ZoomablePdfRecyclerViewTest {
             instrumentation.runOnMainSync { activity.searchForDiagnostics("searchable") }
             awaitState { activity.searchCompleteForDiagnostics }
             instrumentation.runOnMainSync {
-                assertEquals("1 / 1", activity.searchCountForDiagnostics)
+                assertEquals("1 of 1 match", activity.searchCountForDiagnostics)
                 assertEquals(1, activity.searchMatchCountForDiagnostics)
                 assertEquals(1, activity.selectedSearchPageForDiagnostics)
                 activity.setReadingModeForDiagnostics(true)
@@ -437,7 +437,10 @@ class ZoomablePdfRecyclerViewTest {
             }
             instrumentation.runOnMainSync { activity.searchForDiagnostics("searchable") }
             val gesture = gestureWorker.submit<Boolean> { surface.performMultiPointerGesture(fingers[0], fingers[1]) }
-            awaitMain { activity.searchRunningForDiagnostics && activity.zoomScaleForDiagnostics > 1.15f }
+            awaitMain {
+                activity.searchRunningForDiagnostics && activity.searchCountForDiagnostics.endsWith(" found") &&
+                    activity.zoomScaleForDiagnostics > 1.15f
+            }
             assertTrue(gesture.get(5, java.util.concurrent.TimeUnit.SECONDS))
             awaitMain { activity.searchCompleteForDiagnostics }
             instrumentation.runOnMainSync {

@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -38,8 +37,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,20 +46,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -115,6 +108,8 @@ class PdfReaderActivity : ComponentActivity() {
     private var readingMode by mutableStateOf(ReadingMode.CONTINUOUS)
     private var searchQuery by mutableStateOf("")
     private var matchCounter by mutableStateOf("")
+    private var canNavigateMatches by mutableStateOf(false)
+    private var searchFocusRequested by mutableStateOf(false)
     private var subtitlePage by mutableStateOf(RecyclerView.NO_POSITION)
     private var awayFromDocumentStart by mutableStateOf(false)
     private var hasPages by mutableStateOf(false)
@@ -274,6 +269,9 @@ class PdfReaderActivity : ComponentActivity() {
         adapter = pages.adapter as PageAdapter
         if (pages.isPaginatedMode) pagerSnapHelper.attachToRecyclerView(pages)
         pages.background = android.graphics.drawable.ColorDrawable(Color.rgb(232, 231, 228))
+        searchQuery = savedInstanceState?.getString(STATE_QUERY).orEmpty()
+        searchToolbarVisible = savedInstanceState?.getBoolean(STATE_SEARCH_VISIBLE) ?: false
+        updateSearchCounter()
         setContent {
             val themeHost = application as? PdfReaderThemeHost
             if (themeHost != null) {
@@ -285,7 +283,6 @@ class PdfReaderActivity : ComponentActivity() {
                 }
             }
         }
-        searchToolbarVisible = savedInstanceState?.getBoolean(STATE_SEARCH_VISIBLE) ?: false
         fullscreen = savedInstanceState?.getBoolean(STATE_FULLSCREEN) ?: pdfPreferences.fullscreen
         fullscreenControlsVisible = !fullscreen || savedInstanceState?.getBoolean(STATE_CONTROLS_VISIBLE) == true
         keepAwake = savedInstanceState?.getBoolean(STATE_KEEP_AWAKE) ?: pdfPreferences.keepAwake
@@ -310,7 +307,7 @@ class PdfReaderActivity : ComponentActivity() {
                 }
                 lifecycle.withStarted {
                     openDocument(
-                        uri, anchor, savedInstanceState?.getString(STATE_QUERY).orEmpty(),
+                        uri, anchor, searchQuery,
                         savedInstanceState?.getString(STATE_TITLE) ?: intent.getStringExtra(EXTRA_TITLE),
                     )
                 }
@@ -382,8 +379,6 @@ class PdfReaderActivity : ComponentActivity() {
 
     @Composable
     private fun PdfReaderContent(dark: Boolean) {
-        val focusManager = LocalFocusManager.current
-        val keyboard = LocalSoftwareKeyboardController.current
         val controlsVisible = !fullscreen || fullscreenControlsVisible
         LaunchedEffect(dark) {
             WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -402,16 +397,16 @@ class PdfReaderActivity : ComponentActivity() {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 if (controlsVisible) {
                     if (searchToolbarVisible) {
-                        SearchToolbar(
+                        PdfSearchToolbar(
                             query = searchQuery,
                             counter = matchCounter,
+                            canNavigate = canNavigateMatches,
+                            requestFocus = searchFocusRequested,
+                            onFocusHandled = { searchFocusRequested = false },
                             onBack = ::closeSearch,
                             onQueryChange = ::changeSearchQuery,
-                            onClear = { changeSearchQuery("") },
                             onPrevious = { navigateMatch(-1) },
                             onNext = { navigateMatch(1) },
-                            canNavigate = searchMatches.isNotEmpty(),
-                            onImeSearch = { keyboard?.hide(); focusManager.clearFocus() },
                         )
                     } else {
                         ReaderToolbar(
@@ -426,7 +421,7 @@ class PdfReaderActivity : ComponentActivity() {
                             menuExpanded = menuExpanded,
                             modeMenuExpanded = modeMenuExpanded,
                             onBack = { if (fullscreen) changeFullscreen(false) else closeReader() },
-                            onSearch = { searchToolbarVisible = true },
+                            onSearch = ::openSearch,
                             onPageCounter = {
                                 goToPageText = ""
                                 goToPageError = false
@@ -630,48 +625,11 @@ class PdfReaderActivity : ComponentActivity() {
         }
     }
 
-    @Composable
-    private fun SearchToolbar(
-        query: String,
-        counter: String,
-        onBack: () -> Unit,
-        onQueryChange: (String) -> Unit,
-        onClear: () -> Unit,
-        onPrevious: () -> Unit,
-        onNext: () -> Unit,
-        canNavigate: Boolean,
-        onImeSearch: () -> Unit,
-    ) {
-        Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
-            Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp).semantics { contentDescription = "Close search" }) { Text("\u2190", fontSize = 24.sp) }
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Search document...") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onImeSearch() }),
-                    )
-                    IconButton(onClick = onClear, enabled = query.isNotEmpty(), modifier = Modifier.size(48.dp).semantics { contentDescription = "Clear search" }) { Text("X", fontSize = 18.sp) }
-                }
-                Row(Modifier.fillMaxWidth().padding(start = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        counter.ifBlank { "Search matches" },
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    IconButton(onClick = onPrevious, enabled = canNavigate, modifier = Modifier.size(48.dp).semantics { contentDescription = "Previous match" }) { Text("\u2191", fontSize = 20.sp) }
-                    IconButton(onClick = onNext, enabled = canNavigate, modifier = Modifier.size(48.dp).semantics { contentDescription = "Next match" }) { Text("\u2193", fontSize = 20.sp) }
-                }
-            }
-        }
+    private fun openSearch() {
+        searchFocusRequested = true
+        searchToolbarVisible = true
     }
+
     private fun changeSearchQuery(query: String) {
         if (searchQuery == query) return
         if (pendingAnchor?.fromSearch == true) cancelAnchorRestore()
@@ -679,13 +637,11 @@ class PdfReaderActivity : ComponentActivity() {
         main.removeCallbacks(searchDebounce)
         coordinator.cancelSearch()
         clearSearchState()
-        if (query.isNotBlank()) {
-            matchCounter = "Searching..."
-            main.postDelayed(searchDebounce, 250L)
-        }
+        if (query.isNotBlank()) main.postDelayed(searchDebounce, 250L)
     }
 
     private fun closeSearch() {
+        searchFocusRequested = false
         searchToolbarVisible = false
         changeSearchQuery("")
         (getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
@@ -861,7 +817,6 @@ class PdfReaderActivity : ComponentActivity() {
         searchTotal = 0
         searchComplete = false
         searchError = false
-        matchCounter = ""
         main.removeCallbacks(searchCounterRefresh)
         searchCounterUpdateAt = 0L
         updateSearchCounter()
@@ -917,16 +872,19 @@ class PdfReaderActivity : ComponentActivity() {
     private fun updateSearchCounter() {
         searchCounterUpdateAt = SystemClock.uptimeMillis()
         val count = searchMatches.size
-        val value = when {
-            searchError -> "Error"
-            !searchComplete && searchTotal == 0 && searchQuery.isNotBlank() -> "Searching..."
-            !searchComplete && searchQuery.isNotBlank() -> "${searchTotal}..."
-            searchTotal == 0 && searchComplete && searchQuery.isNotBlank() -> "No matches"
-            count == 0 -> if (searchTotal > 0) "${searchTotal}${if (searchComplete) "" else "..."}" else ""
-            selectedMatch >= 0 -> "${selectedMatch + 1} / $searchTotal${if (searchComplete) "" else "..."}"
-            else -> "${searchTotal}${if (searchComplete) "" else "..."}"
+        canNavigateMatches = count > 0
+        matchCounter = when {
+            searchQuery.isBlank() -> ""
+            searchError -> getString(R.string.pdf_search_error)
+            !searchComplete && searchTotal == 0 -> getString(R.string.pdf_search_pending)
+            !searchComplete -> getString(R.string.pdf_search_partial, searchTotal)
+            searchTotal == 0 -> getString(R.string.pdf_search_empty)
+            selectedMatch < 0 -> resources.getQuantityString(R.plurals.pdf_search_result_count, searchTotal, searchTotal)
+            count < searchTotal -> getString(R.string.pdf_search_limited_count, selectedMatch + 1, count, searchTotal)
+            else -> resources.getQuantityString(
+                R.plurals.pdf_search_selected_count, searchTotal, selectedMatch + 1, searchTotal,
+            )
         }
-        matchCounter = value
     }
 
     private fun navigateMatch(direction: Int) {
