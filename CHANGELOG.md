@@ -1,5 +1,22 @@
 # Kana changelog
 
+## v1.3.0
+
+### PDF support
+
+- Import PDFs into Kana alongside EPUBs, or open them directly from another app. Add an external PDF to your library from the reader, or opt in to showing external PDFs in History.
+- Read in Continuous or Paginated mode. Pinch to zoom, pan across a zoomed page, snap to fit width, or enter fullscreen. Kana saves your exact reading position and zoom.
+- Search selectable PDF text, highlight matches, and move between results. Use Go to page for a specific page or the floating button to return to the start. Search and Go to page keep the document viewport steady when the keyboard opens.
+- Track progress by page across Home, Library, History, and Book Details. Filter the Library by EPUB and PDF.
+- Manage PDF reading mode, fullscreen, snap to fit width, keep screen awake, and external PDF history under **Settings → PDF preferences**. EPUB reading preferences remain under **EPUB preferences**.
+
+### EPUB improvements
+
+- Saved bookmarks, highlights, and notes show page numbers when available. Opening a saved passage restores its location more reliably, and Kana tells you if it can only open nearby.
+- Manage bookmarks on the current page directly, with an option to see all bookmarks. If a note fails to save, the draft stays open so you can retry.
+- The dictionary sheet has clearer typography and layout, with a more prominent online lookup action.
+- Fixed a crash when the battery indicator was updated before its view was available.
+
 ## v1.2.2
 
 - Fixed a crash when opening the software updater or when an automatic check found a new version.
