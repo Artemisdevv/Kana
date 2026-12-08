@@ -280,14 +280,22 @@ class PdfReaderActivity : ComponentActivity() {
                 pageTurnAnimator?.cancel()
                 cancelSharpRequests()
             }
-            onZoomChanged = {
+            onZoomChanged = { scale ->
                 cancelSharpRequests()
-                if (!pages.isPaginatedMode && pendingAnchor == null && restoreListener == null) {
+                if (scale == 1f) {
+                    // Returning to fit width: the zoomed range is stale, force a reschedule so
+                    // pages entering the view are rendered instead of staying blank.
+                    lastRange = IntRange.EMPTY
+                    updateViewport(true)
+                } else if (!pages.isPaginatedMode && pendingAnchor == null && restoreListener == null) {
                     updatePageSubtitle(this@PdfReaderActivity.layoutManager.findFirstVisibleItemPosition())
                 }
                 updateDocumentStart()
             }
             onSingleTap = { if (fullscreen) toggleFullscreenControls() }
+            onZoomedViewportChanged = { docTop, docBottom ->
+                updateZoomedViewport(docTop, docBottom)
+            }
         }
         adapter = pages.adapter as PageAdapter
         if (pages.isPaginatedMode) pagerSnapHelper.attachToRecyclerView(pages)
@@ -358,6 +366,9 @@ class PdfReaderActivity : ComponentActivity() {
         }
         pages.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                // While zoomed the canvas transform owns the viewport; rendering is driven by
+                // onZoomedViewportChanged instead of RecyclerView scroll positions.
+                if (pages.zoomScale > 1f || pages.isProgrammaticScroll) return
                 updateViewport(false)
                 if (dx != 0 || dy != 0) scheduleCheckpoint()
             }
@@ -849,9 +860,18 @@ class PdfReaderActivity : ComponentActivity() {
         if (viewportWidth <= 0 || viewportHeight <= 0 || pageSizes.isEmpty()) return
         val manager = layoutManager
         val page = anchor.page.coerceIn(pageSizes.indices)
+        val pageTop = if (pages.isPaginatedMode) 0f else
+            pages.paddingTop.toFloat() + pageSizes.take(page).sumOf { pageHeight(it) + dp(10) }.toFloat()
+        // Top-aligned, boundary-clamped scroll position keeps nearby pages attached for rendering.
+        val scrollDestination = if (pages.isPaginatedMode) 0f else continuousPageScrollStart(
+            pageTop = pageTop,
+            topPadding = pages.paddingTop.toFloat(),
+            viewportHeight = viewportHeight.toFloat(),
+            scale = anchor.scale,
+            contentHeight = pages.documentContentHeight,
+        )
         val offset = if (pages.isPaginatedMode) 0 else
-            (viewportHeight / 2f / anchor.scale - anchor.fractionY * pageHeight(pageSizes[page]))
-                .roundToInt() - pages.paddingTop
+            kotlin.math.floor(pageTop - scrollDestination - pages.paddingTop.toFloat()).toInt()
         pageTurnAnimator?.cancel()
         pages.stopScroll()
         manager.scrollToPositionWithOffset(page, offset)
@@ -871,8 +891,26 @@ class PdfReaderActivity : ComponentActivity() {
                         val frame = child.pageFrame()
                         val x = viewportWidth / 2f -
                             (child.left + frame.left + anchor.fractionX * frame.width()) * anchor.scale
-                        val y = viewportHeight / 2f -
-                            (child.top + frame.top + anchor.fractionY * frame.height()) * anchor.scale
+                        val y = if (pages.isPaginatedMode) {
+                            viewportHeight / 2f -
+                                (child.top + frame.top + anchor.fractionY * frame.height()) * anchor.scale
+                        } else {
+                            // Measure the actual scroll position and clamp the document top so the
+                            // restored viewport never exceeds natural boundaries (no blank space
+                            // below the final page), while preserving fractionY where it fits.
+                            val sy = pageTop - child.top.toFloat()
+                            val ph = pageHeight(pageSizes[page])
+                            val effectivePageTop = pageTop + anchor.fractionY * ph -
+                                viewportHeight.toFloat() / (2f * anchor.scale)
+                            val docTopClamped = continuousPageScrollStart(
+                                pageTop = effectivePageTop,
+                                topPadding = pages.paddingTop.toFloat(),
+                                viewportHeight = viewportHeight.toFloat(),
+                                scale = anchor.scale,
+                                contentHeight = pages.documentContentHeight,
+                            )
+                            (sy - docTopClamped) * anchor.scale
+                        }
                         pages.restoreTransform(anchor.scale, x, y)
                         clampedAnchor = anchor.takeIf {
                             kotlin.math.abs(pages.translateX - x) > 1f || kotlin.math.abs(pages.translateY - y) > 1f
@@ -1173,6 +1211,39 @@ class PdfReaderActivity : ComponentActivity() {
         }
         updatePageSubtitle(first)
         updateDocumentStart()
+    }
+
+    /**
+     * Rendering entry point driven by the zoomed canvas transform. Maps the visible document
+     * region to page indices and schedules renders without relying on RecyclerView scroll
+     * positions, which are meaningless while the canvas transform owns the viewport.
+     */
+    private fun updateZoomedViewport(docTop: Float, docBottom: Float) {
+        if (pendingAnchor != null || restoreListener != null || pageSizes.isEmpty() || renderWidth <= 0) return
+        val range = computeZoomedPageRange(docTop, docBottom)
+        if (range.isEmpty()) return
+        if (range != lastRange) {
+            lastRange = range
+            coordinator.updateViewport(range, pageSizes.size, renderWidth, ::onRendered)
+        }
+    }
+
+    /** Maps a document range [docTop, docBottom] to the page indices that intersect it. */
+    private fun computeZoomedPageRange(docTop: Float, docBottom: Float): IntRange {
+        if (pageSizes.isEmpty()) return IntRange.EMPTY
+        var y = pages.paddingTop.toFloat()
+        var first = -1
+        var last = -1
+        for (i in pageSizes.indices) {
+            val h = pageHeight(pageSizes[i])
+            val pageBottom = y + h
+            if (pageBottom > docTop && y < docBottom) {
+                if (first == -1) first = i
+                last = i
+            }
+            y = pageBottom + dp(10)
+        }
+        return if (first == -1) IntRange.EMPTY else first..last
     }
 
     private fun updateDocumentStart() {
