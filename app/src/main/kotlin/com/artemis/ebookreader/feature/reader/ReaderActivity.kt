@@ -1203,14 +1203,15 @@ internal class ReaderActivity : FragmentActivity() {
 
     private fun updateBatteryVisibility() {
         val level = batteryLevel?.takeIf { appearance.showBattery }
-        batteryIndicator.visibility = if (level == null) View.GONE else View.VISIBLE
+        val indicator = batteryIndicator ?: return
+        indicator.visibility = if (level == null) View.GONE else View.VISIBLE
         if (level == null) return
         val text = getString(R.string.reader_battery_indicator_format, level)
-        if (batteryIndicator.text.toString() != text) batteryIndicator.text = text
+        if (indicator.text.toString() != text) indicator.text = text
         val description = if (batteryCharging) {
             getString(R.string.reader_battery_charging_description, text)
         } else text
-        if (batteryIndicator.contentDescription != description) batteryIndicator.contentDescription = description
+        if (indicator.contentDescription != description) indicator.contentDescription = description
         batteryDrawable.setLevel(level * 100)
         batteryDrawable.setCharging(batteryCharging)
     }
