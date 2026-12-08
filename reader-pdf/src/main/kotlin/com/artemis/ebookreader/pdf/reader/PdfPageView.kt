@@ -1,6 +1,7 @@
 package com.artemis.ebookreader.pdf.reader
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -25,14 +26,20 @@ internal class PdfPageView(context: Context) : View(context) {
     private var searchPageWidth = 1f
     private var searchPageHeight = 1f
 
-    init { setBackgroundColor(Color.rgb(252, 251, 249)) }
+    /** True when the device is in system dark mode; used for theme-aware page backgrounds. */
+    private val isDarkContext: Boolean
+        get() = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    init { setBackgroundColor(if (isDarkContext) Color.BLACK else Color.rgb(252, 251, 249)) }
 
     fun display(base: Bitmap?, sharp: Bitmap?, tiles: List<Tile>) {
         if (this.base === base && this.sharp === sharp && this.tiles == tiles) return
         this.base = base
         this.sharp = sharp
         this.tiles = tiles
-        setBackgroundColor(if (base == null) Color.rgb(252, 251, 249) else Color.WHITE)
+        val emptyBg = if (isDarkContext) Color.BLACK else Color.rgb(252, 251, 249)
+        val pageBg = if (isDarkContext) Color.BLACK else Color.WHITE
+        setBackgroundColor(if (base == null) emptyBg else pageBg)
         invalidate()
     }
 
