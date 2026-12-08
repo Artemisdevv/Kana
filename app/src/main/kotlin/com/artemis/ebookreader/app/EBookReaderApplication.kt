@@ -74,6 +74,7 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
     }
 
     override suspend fun pdfReadingSession(bookId: String?, uri: Uri) = pdfLibrary.pdfReadingSession(bookId, uri)
+    override suspend fun isPdfInLibrary(uri: Uri) = pdfLibrary.isPdfInLibrary(uri)
     override suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int) =
         pdfLibrary.addPdfToLibrary(uri, position, pageCount)
     override suspend fun pdfShareUri(uri: Uri, title: String) = pdfLibrary.pdfShareUri(uri, title)

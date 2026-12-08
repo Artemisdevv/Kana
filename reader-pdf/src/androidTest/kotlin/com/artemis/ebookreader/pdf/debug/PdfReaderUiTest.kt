@@ -232,7 +232,7 @@ class PdfReaderUiTest {
                 assertTrue(goToTop.waitUntilGone(3_000))
                 assertZoom()
                 menu.click()
-                device.findObject(UiSelector().text("Exit fullscreen")).click()
+                device.findObject(UiSelector().text("Fullscreen")).click()
                 assertTrue(search.waitForExists(3_000))
             }
         } finally {

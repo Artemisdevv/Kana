@@ -29,6 +29,7 @@ data class PdfLibraryAddition(
 
 interface PdfReaderHost {
     suspend fun pdfReadingSession(bookId: String?, uri: Uri): PdfReadingSession?
+    suspend fun isPdfInLibrary(uri: Uri): Boolean
     suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int): PdfLibraryAddition
     suspend fun pdfShareUri(uri: Uri, title: String): Uri
 }

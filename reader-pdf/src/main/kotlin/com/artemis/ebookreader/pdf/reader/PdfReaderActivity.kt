@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.KeyboardType
@@ -41,21 +42,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -125,7 +122,6 @@ class PdfReaderActivity : ComponentActivity() {
     private var bookId by mutableStateOf<String?>(null)
     private var readingSession: PdfReadingSession? = null
     private var addingToLibrary by mutableStateOf(false)
-    private var externalHistory by mutableStateOf(false)
     private var checkpointScheduled = false
     private val saveCheckpoint = Runnable {
         checkpointScheduled = false
@@ -225,7 +221,6 @@ class PdfReaderActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         externalDocument = intent.action == Intent.ACTION_VIEW
         bookId = savedInstanceState?.getString(EXTRA_BOOK_ID) ?: intent.getStringExtra(EXTRA_BOOK_ID)
-        externalHistory = pdfPreferences.externalHistory
         val paginated = savedInstanceState?.getBoolean(STATE_PAGINATED) ?: pdfPreferences.paginated
         readingMode = if (paginated) ReadingMode.PAGINATED else ReadingMode.CONTINUOUS
         val savedAnchor = savedInstanceState?.let { state ->
@@ -541,15 +536,36 @@ class PdfReaderActivity : ComponentActivity() {
                 PdfToolbarIcon(R.drawable.ic_kana_search, R.string.pdf_search_document, onSearch)
                 Box {
                     PdfToolbarIcon(R.drawable.ic_kana_more, R.string.pdf_more_options, { onMenuExpanded(true) })
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { onMenuExpanded(false) }) {
-                        DropdownMenuItem(text = { Text("Go to page") }, enabled = hasPages, leadingIcon = { Text("#") }, onClick = {
-                            onMenuExpanded(false); onPageCounter()
-                        })
+                    val externalUri = currentUri.takeIf { externalDocument && bookId == null && hasPages }
+                    var canAddToLibrary by remember(menuExpanded, externalUri) { mutableStateOf(false) }
+                    LaunchedEffect(menuExpanded, externalUri) {
+                        if (menuExpanded && externalUri != null) {
+                            try {
+                                canAddToLibrary = host?.isPdfInLibrary(externalUri) == false
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                android.util.Log.w("PdfReader", "Could not check PDF library membership", error)
+                            }
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { onMenuExpanded(false) },
+                        shape = RoundedCornerShape(20.dp),
+                    ) {
+                        PdfOverflowItem(R.string.pdf_go_to_page, R.drawable.ic_pdf_menu_page, enabled = hasPages) {
+                            onMenuExpanded(false)
+                            onPageCounter()
+                        }
                         Box {
-                            DropdownMenuItem(
-                                text = { Text("Reading mode") },
-                                leadingIcon = { Text("\u25a4") },
-                                trailingIcon = { Text(if (readingMode == ReadingMode.CONTINUOUS) "Continuous" else "Paginated", style = MaterialTheme.typography.labelSmall) },
+                            PdfOverflowItem(
+                                R.string.pdf_reading_mode,
+                                R.drawable.ic_pdf_menu_mode,
+                                supportingText = stringResource(
+                                    if (readingMode == ReadingMode.CONTINUOUS) R.string.pdf_mode_continuous
+                                    else R.string.pdf_mode_paginated,
+                                ),
                                 onClick = { onModeMenuExpanded(true) },
                             )
                             DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { onModeMenuExpanded(false) }) {
@@ -563,61 +579,35 @@ class PdfReaderActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        DropdownMenuItem(
-                            text = { Text(if (fullscreen) "Exit fullscreen" else "Fullscreen") },
-                            leadingIcon = { Text("\u26f6") },
-                            onClick = { onMenuExpanded(false); onFullscreen() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Keep screen awake") },
-                            leadingIcon = { Text("\u2600") },
-                            trailingIcon = { Checkbox(checked = keepAwake, onCheckedChange = null) },
-                            onClick = { onKeepAwake(!keepAwake) },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text("Snap to fit width")
-                                    Text(
-                                        "Automatically snap to fit-width when pinching near 100% zoom.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            },
-                            trailingIcon = { Checkbox(checked = snapToFitWidth, onCheckedChange = null) },
-                            modifier = Modifier.semantics {
-                                role = Role.Checkbox
-                                toggleableState = ToggleableState(snapToFitWidth)
-                            },
-                            onClick = { onSnapToFitWidth(!snapToFitWidth) },
-                        )
+                        PdfOverflowItem(R.string.pdf_fullscreen, R.drawable.ic_pdf_menu_fullscreen, checked = fullscreen) {
+                            onMenuExpanded(false)
+                            onFullscreen()
+                        }
+                        PdfOverflowItem(R.string.pdf_snap_to_fit_width, R.drawable.ic_pdf_menu_fit_width, checked = snapToFitWidth) {
+                            onSnapToFitWidth(!snapToFitWidth)
+                        }
+                        PdfOverflowItem(R.string.pdf_keep_screen_awake, R.drawable.ic_pdf_menu_awake, checked = keepAwake) {
+                            onKeepAwake(!keepAwake)
+                        }
                         if (host != null) {
-                            DropdownMenuItem(
-                                text = { Text("Show external PDFs in History") },
-                                trailingIcon = { Checkbox(checked = externalHistory, onCheckedChange = null) },
-                                modifier = Modifier.semantics {
-                                    role = Role.Checkbox
-                                    toggleableState = ToggleableState(externalHistory)
-                                },
-                                onClick = {
-                                    externalHistory = !externalHistory
-                                    pdfPreferences.externalHistory = externalHistory
-                                    if (externalHistory) persistCheckpoint()
-                                },
+                            HorizontalDivider(
+                                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant,
                             )
-                            if (externalDocument && bookId == null) {
-                                DropdownMenuItem(
-                                    text = { Text(if (addingToLibrary) "Adding to library…" else "Add to library") },
-                                    enabled = hasPages && !addingToLibrary,
-                                    onClick = { onMenuExpanded(false); addToLibrary() },
-                                )
+                            PdfOverflowItem(R.string.pdf_share, R.drawable.ic_pdf_menu_share, enabled = hasPages) {
+                                onMenuExpanded(false)
+                                sharePdf()
                             }
-                            DropdownMenuItem(
-                                text = { Text("Share") },
-                                enabled = hasPages,
-                                onClick = { onMenuExpanded(false); sharePdf() },
-                            )
+                            if (canAddToLibrary) {
+                                PdfOverflowItem(
+                                    if (addingToLibrary) R.string.pdf_adding_to_library else R.string.pdf_add_to_library,
+                                    R.drawable.ic_pdf_menu_add,
+                                    enabled = !addingToLibrary,
+                                ) {
+                                    onMenuExpanded(false)
+                                    addToLibrary()
+                                }
+                            }
                         }
                     }
                 }
@@ -1187,7 +1177,6 @@ class PdfReaderActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         updateKeepAwakeFlag()
-        externalHistory = pdfPreferences.externalHistory
         snapToFitWidth = pdfPreferences.snapToFitWidth
         pages.snapToFitWidth = snapToFitWidth
         if (needsReopen) {
@@ -1203,7 +1192,7 @@ class PdfReaderActivity : ComponentActivity() {
     }
 
     private fun scheduleCheckpoint() {
-        if (readingSession == null || (!externalHistory && bookId == null)) return
+        if (readingSession == null || (bookId == null && !pdfPreferences.externalHistory)) return
         if (!checkpointScheduled) {
             checkpointScheduled = true
             main.postDelayed(saveCheckpoint, CHECKPOINT_INTERVAL_MS)

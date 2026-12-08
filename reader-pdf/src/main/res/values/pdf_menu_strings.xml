@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pdf_reading_mode">Reading mode</string>
+    <string name="pdf_mode_continuous">Continuous</string>
+    <string name="pdf_mode_paginated">Paginated</string>
+    <string name="pdf_fullscreen">Fullscreen</string>
+    <string name="pdf_snap_to_fit_width">Snap to fit width</string>
+    <string name="pdf_keep_screen_awake">Keep screen awake</string>
+    <string name="pdf_share">Share</string>
+    <string name="pdf_add_to_library">Add to library</string>
+    <string name="pdf_adding_to_library">Adding to library…</string>
+</resources>

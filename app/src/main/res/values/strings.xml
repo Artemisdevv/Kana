@@ -212,6 +212,7 @@
     <string name="library_pdf_page_position">Page %1$d of %2$d</string>
     <string name="library_original_filename">Original filename</string>
     <string name="history_external_pdf">External PDF</string>
+    <string name="reader_external_pdf_history">Show external PDFs in History</string>
     <string name="history_external_pdf_unavailable">Open this PDF again from its source to restore access.</string>
     <string name="book_corrupt">This EPUB could not be read. Try importing another copy.</string>
     <string name="book_protected">This EPUB uses unsupported copy protection.</string>

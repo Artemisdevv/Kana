@@ -87,6 +87,7 @@ import com.artemis.ebookreader.data.preferences.ReaderScale
 import com.artemis.ebookreader.data.preferences.ReaderTheme
 import com.artemis.ebookreader.data.preferences.ReaderWeight
 import com.artemis.ebookreader.feature.reader.ReaderModalSheet
+import com.artemis.ebookreader.pdf.reader.PdfReaderPreferences
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.transitionInput
 import java.io.IOException
@@ -282,6 +283,8 @@ internal fun ReadingPreferences(
             PageNumbersOption(current.showPageNumbers, ::setPageNumbers, grouped = true)
             SettingsDivider()
             BatteryIndicatorOption(current.showBattery, ::setBatteryIndicator, grouped = true)
+            SettingsDivider()
+            ExternalPdfHistoryOption()
         }
         SettingsGroup(R.string.settings_reset_group) {
             ListItem(
@@ -435,6 +438,20 @@ private fun PageNumbersOption(showPageNumbers: Boolean, onPageNumbers: (Boolean)
         trailingContent = { Switch(checked = showPageNumbers, onCheckedChange = null) },
         modifier = Modifier.toggleable(showPageNumbers, role = Role.Switch, onValueChange = onPageNumbers),
         colors = if (grouped) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
+    )
+}
+
+@Composable
+private fun ExternalPdfHistoryOption() {
+    val context = LocalContext.current
+    val preferences = remember(context) { PdfReaderPreferences(context) }
+    val enabled by remember(preferences) { preferences.externalHistoryChanges }
+        .collectAsStateWithLifecycle(initialValue = preferences.externalHistory)
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.reader_external_pdf_history)) },
+        trailingContent = { Switch(checked = enabled, onCheckedChange = null) },
+        modifier = Modifier.toggleable(enabled, role = Role.Switch) { preferences.externalHistory = it },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
 }
 

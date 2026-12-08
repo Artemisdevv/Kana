@@ -77,6 +77,16 @@ internal class PdfLibraryIntegration(
         }
     }
 
+    override suspend fun isPdfInLibrary(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val source = if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            ParcelFileDescriptor.AutoCloseInputStream(PdfiumDocumentOpener().openPublicPdf(context, uri))
+        } else {
+            resolver.openInputStream(uri) ?: throw IOException("Cannot read PDF")
+        }
+        val digest = source.use { copyAndHash(it) { coroutineContext.ensureActive() }.sha256 }
+        dao.bookByDigest(digest) != null
+    }
+
     override suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int): PdfLibraryAddition {
         val imported = library.importDocument(uri, requirePdf = true)
         return withContext(NonCancellable) {
