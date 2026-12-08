@@ -11,6 +11,7 @@ import androidx.test.uiautomator.UiSelector
 import com.artemis.ebookreader.pdf.reader.PdfReaderActivity
 import com.artemis.ebookreader.pdf.reader.PdfReaderPreferences
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -19,7 +20,110 @@ import org.junit.Test
 class PdfReaderUiTest {
     @Before
     fun startWithContinuousMode() {
-        PdfReaderPreferences(InstrumentationRegistry.getInstrumentation().targetContext).paginated = false
+        PdfReaderPreferences(InstrumentationRegistry.getInstrumentation().targetContext).apply {
+            paginated = false
+            fullscreen = false
+        }
+    }
+
+    @Test
+    fun goToTopKeepsZoomAndFollowsReaderControlsInBothModes() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val file = File.createTempFile("pdf-go-to-top", ".pdf", context.cacheDir)
+        val document = PdfDocument()
+        try {
+            repeat(3) { index ->
+                val page = document.startPage(PdfDocument.PageInfo.Builder(400, 950, index + 1).create())
+                page.canvas.drawColor(Color.WHITE)
+                document.finishPage(page)
+            }
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+        val activity = instrumentation.startActivitySync(
+            Intent(context, PdfReaderActivity::class.java)
+                .setData(Uri.fromFile(file))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
+        val device = UiDevice.getInstance(instrumentation)
+        val viewport = device.findObject(UiSelector().description("PDF document pages"))
+        val goToTop = device.findObject(UiSelector().description("Go to top"))
+        val search = device.findObject(UiSelector().description("Search document"))
+        val menu = device.findObject(UiSelector().description("More PDF options"))
+        fun pageCounter(page: Int) = device.findObject(UiSelector().text("Page $page of 3"))
+        fun requirePage(page: Int) = assertTrue(pageCounter(page).waitForExists(5_000))
+        fun assertZoom() = instrumentation.runOnMainSync {
+            assertEquals(2f, activity.zoomScaleForDiagnostics, .01f)
+        }
+        fun goToSecondPage() {
+            pageCounter(1).click()
+            assertTrue(device.findObject(UiSelector().text("Go to page")).waitForExists(3_000))
+            assertTrue(device.findObject(UiSelector().className("android.widget.EditText")).setText("2"))
+            device.findObject(UiSelector().text("Go")).click()
+            requirePage(2)
+            assertTrue(goToTop.waitForExists(3_000))
+        }
+
+        try {
+            requirePage(1)
+            for (paginated in listOf(false, true)) {
+                instrumentation.runOnMainSync {
+                    activity.setReadingModeForDiagnostics(paginated)
+                }
+                requirePage(1)
+                assertTrue(goToTop.waitUntilGone(3_000))
+                goToSecondPage()
+                val before = viewport.bounds
+                instrumentation.runOnMainSync { activity.setZoomForDiagnostics(2f) }
+                goToTop.click()
+                requirePage(1)
+                assertTrue(goToTop.waitUntilGone(3_000))
+                assertZoom()
+                assertEquals(before, viewport.bounds)
+
+                // Pan within page one. The page number stays the same as the control appears.
+                assertTrue(device.swipe(before.centerX(), before.centerY() + 140, before.centerX(), before.centerY() - 140, 24))
+                requirePage(1)
+                assertTrue(goToTop.waitForExists(3_000))
+                search.click()
+                val closeSearch = device.findObject(UiSelector().description("Close search"))
+                assertTrue(closeSearch.waitForExists(3_000))
+                assertTrue(device.findObject(UiSelector().className("android.widget.EditText")).setText("test"))
+                assertTrue(goToTop.waitUntilGone(3_000))
+                closeSearch.click()
+                assertTrue(goToTop.waitForExists(3_000))
+                var point = Triple(0, 0f, 0f)
+                instrumentation.runOnMainSync { point = activity.readingPointForDiagnostics() }
+
+                menu.click()
+                device.findObject(UiSelector().text("Fullscreen")).click()
+                assertTrue(search.waitUntilGone(3_000))
+                assertTrue(goToTop.waitUntilGone(3_000))
+                val fullscreenBounds = viewport.bounds
+                device.click(fullscreenBounds.centerX(), fullscreenBounds.centerY())
+                assertTrue(search.waitForExists(3_000))
+                assertTrue(goToTop.waitForExists(3_000))
+                assertZoom()
+                instrumentation.runOnMainSync {
+                    val revealed = activity.readingPointForDiagnostics()
+                    assertEquals(point.first, revealed.first)
+                    assertEquals(point.second, revealed.second, .02f)
+                    assertEquals(point.third, revealed.third, .02f)
+                }
+                goToTop.click()
+                requirePage(1)
+                assertTrue(goToTop.waitUntilGone(3_000))
+                assertZoom()
+                menu.click()
+                device.findObject(UiSelector().text("Exit fullscreen")).click()
+                assertTrue(search.waitForExists(3_000))
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            file.delete()
+        }
     }
 
     @Test

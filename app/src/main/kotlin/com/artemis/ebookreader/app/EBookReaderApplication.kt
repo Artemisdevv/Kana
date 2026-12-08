@@ -3,6 +3,10 @@ package com.artemis.ebookreader.app
 import android.app.Application
 import android.net.Uri
 import android.util.Log
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.room.Room
 import com.artemis.ebookreader.data.dictionary.OfflineDictionary
 import com.artemis.ebookreader.data.library.LibraryDatabase
@@ -10,6 +14,7 @@ import com.artemis.ebookreader.data.library.LibraryDatabaseName
 import com.artemis.ebookreader.data.library.LibraryRepository
 import com.artemis.ebookreader.data.library.PdfLibraryIntegration
 import com.artemis.ebookreader.pdf.reader.PdfReaderHost
+import com.artemis.ebookreader.pdf.reader.PdfReaderThemeHost
 import com.artemis.ebookreader.pdf.reader.PdfReadingPosition
 import com.artemis.ebookreader.data.preferences.ApplicationThemeSettings
 import com.artemis.ebookreader.data.preferences.DictionarySettings
@@ -23,6 +28,8 @@ import com.artemis.ebookreader.data.update.GithubUpdateHttp
 import com.artemis.ebookreader.data.update.UpdateFiles
 import com.artemis.ebookreader.feature.reader.ReaderActivity
 import com.artemis.ebookreader.feature.settings.UpdateController
+import com.artemis.ebookreader.ui.theme.EBookReaderTheme
+import com.artemis.ebookreader.ui.theme.appColorScheme
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-internal class EBookReaderApplication : Application(), PdfReaderHost {
+internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderThemeHost {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val readerAppearance by lazy { ReaderAppearanceSettings(readerAppearanceStore, scope) }
     val appAppearance by lazy { ApplicationThemeSettings(readerAppearanceStore, scope) }
@@ -56,6 +63,15 @@ internal class EBookReaderApplication : Application(), PdfReaderHost {
     val library by lazy { LibraryRepository(this, database.libraryDao()) }
     val paginationCache by lazy { database.paginationCacheDao() }
     private val pdfLibrary by lazy { PdfLibraryIntegration(this, library, database.libraryDao(), scope) }
+
+    @Composable
+    override fun PdfReaderTheme(content: @Composable (dark: Boolean) -> Unit) {
+        val appearance by appAppearance.appearance.collectAsStateWithLifecycle()
+        val dark = appearance.mode.isDark(isSystemInDarkTheme())
+        EBookReaderTheme(appColorScheme(appearance.colorTheme, dark, appearance.amoledBlack)) {
+            content(dark)
+        }
+    }
 
     override suspend fun pdfReadingSession(bookId: String?, uri: Uri) = pdfLibrary.pdfReadingSession(bookId, uri)
     override suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int) =

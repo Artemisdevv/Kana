@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
@@ -42,13 +41,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -78,6 +78,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.artemis.ebookreader.pdf.PdfPageSize
+import com.artemis.ebookreader.pdf.R
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -113,8 +115,8 @@ class PdfReaderActivity : ComponentActivity() {
     private var readingMode by mutableStateOf(ReadingMode.CONTINUOUS)
     private var searchQuery by mutableStateOf("")
     private var matchCounter by mutableStateOf("")
-    private var pageSubtitle by mutableStateOf("0 pages")
-    private var subtitlePage = RecyclerView.NO_POSITION
+    private var subtitlePage by mutableStateOf(RecyclerView.NO_POSITION)
+    private var awayFromDocumentStart by mutableStateOf(false)
     private var hasPages by mutableStateOf(false)
     private var documentTitle by mutableStateOf("Document.pdf")
     private var readerStatus by mutableStateOf("")
@@ -263,14 +265,25 @@ class PdfReaderActivity : ComponentActivity() {
                 pageTurnAnimator?.cancel()
                 cancelSharpRequests()
             }
-            onZoomChanged = { cancelSharpRequests() }
+            onZoomChanged = {
+                cancelSharpRequests()
+                updateDocumentStart()
+            }
             onSingleTap = { if (fullscreen) toggleFullscreenControls() }
         }
         adapter = pages.adapter as PageAdapter
         if (pages.isPaginatedMode) pagerSnapHelper.attachToRecyclerView(pages)
         pages.background = android.graphics.drawable.ColorDrawable(Color.rgb(232, 231, 228))
         setContent {
-            PdfReaderContent()
+            val themeHost = application as? PdfReaderThemeHost
+            if (themeHost != null) {
+                themeHost.PdfReaderTheme { dark -> PdfReaderContent(dark) }
+            } else {
+                val dark = isSystemInDarkTheme()
+                MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+                    PdfReaderContent(dark)
+                }
+            }
         }
         searchToolbarVisible = savedInstanceState?.getBoolean(STATE_SEARCH_VISIBLE) ?: false
         fullscreen = savedInstanceState?.getBoolean(STATE_FULLSCREEN) ?: pdfPreferences.fullscreen
@@ -368,126 +381,134 @@ class PdfReaderActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun PdfReaderContent() {
-        val dark = isSystemInDarkTheme()
-        val colors = if (dark) darkColorScheme(
-            background = ComposeColor.Black,
-            surface = ComposeColor(0xFF111111),
-            surfaceContainer = ComposeColor(0xFF191919),
-        ) else lightColorScheme()
+    private fun PdfReaderContent(dark: Boolean) {
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
-        MaterialTheme(colorScheme = colors) {
-            BackHandler(enabled = searchToolbarVisible || fullscreen || externalDocument) {
-                when {
-                    searchToolbarVisible -> closeSearch()
-                    fullscreen -> changeFullscreen(false)
-                    else -> closeReader()
+        val controlsVisible = !fullscreen || fullscreenControlsVisible
+        LaunchedEffect(dark) {
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                if (isAppearanceLightStatusBars == dark) isAppearanceLightStatusBars = !dark
+                if (isAppearanceLightNavigationBars == dark) isAppearanceLightNavigationBars = !dark
+            }
+        }
+        BackHandler(enabled = searchToolbarVisible || fullscreen || externalDocument) {
+            when {
+                searchToolbarVisible -> closeSearch()
+                fullscreen -> changeFullscreen(false)
+                else -> closeReader()
+            }
+        }
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                if (controlsVisible) {
+                    if (searchToolbarVisible) {
+                        SearchToolbar(
+                            query = searchQuery,
+                            counter = matchCounter,
+                            onBack = ::closeSearch,
+                            onQueryChange = ::changeSearchQuery,
+                            onClear = { changeSearchQuery("") },
+                            onPrevious = { navigateMatch(-1) },
+                            onNext = { navigateMatch(1) },
+                            canNavigate = searchMatches.isNotEmpty(),
+                            onImeSearch = { keyboard?.hide(); focusManager.clearFocus() },
+                        )
+                    } else {
+                        ReaderToolbar(
+                            title = documentTitle,
+                            pageSubtitle = if (hasPages) {
+                                stringResource(R.string.pdf_page_counter, subtitlePage + 1, pageSizes.size)
+                            } else stringResource(R.string.pdf_no_pages),
+                            readingMode = readingMode,
+                            fullscreen = fullscreen,
+                            keepAwake = keepAwake,
+                            snapToFitWidth = snapToFitWidth,
+                            menuExpanded = menuExpanded,
+                            modeMenuExpanded = modeMenuExpanded,
+                            onBack = { if (fullscreen) changeFullscreen(false) else closeReader() },
+                            onSearch = { searchToolbarVisible = true },
+                            onPageCounter = {
+                                goToPageText = ""
+                                goToPageError = false
+                                goToPageVisible = true
+                            },
+                            onMenuExpanded = { menuExpanded = it },
+                            onModeMenuExpanded = { modeMenuExpanded = it },
+                            onReadingMode = { mode -> changeReadingMode(mode) },
+                            onFullscreen = { changeFullscreen(!fullscreen) },
+                            onKeepAwake = {
+                                keepAwake = it
+                                pdfPreferences.keepAwake = it
+                                updateKeepAwakeFlag()
+                            },
+                            onSnapToFitWidth = ::updateSnapPreference,
+                        )
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    AndroidView(
+                        factory = { pages },
+                        modifier = Modifier.fillMaxSize().clipToBounds(),
+                        update = { it.setBackgroundColor(if (dark) Color.rgb(24, 24, 24) else Color.rgb(232, 231, 228)) },
+                    )
+                    if (!hasPages && readerStatus.isNotBlank()) {
+                        Text(
+                            text = readerStatus,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        )
+                    }
+                    if (controlsVisible && !searchToolbarVisible) {
+                        PdfGoToTopButton(
+                            visible = hasPages && awayFromDocumentStart,
+                            onClick = ::navigateToDocumentStart,
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
+                        )
+                    }
                 }
             }
-            Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
-                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    if (!fullscreen || fullscreenControlsVisible) {
-                        if (searchToolbarVisible) {
-                            SearchToolbar(
-                                query = searchQuery,
-                                counter = matchCounter,
-                                onBack = ::closeSearch,
-                                onQueryChange = ::changeSearchQuery,
-                                onClear = { changeSearchQuery("") },
-                                onPrevious = { navigateMatch(-1) },
-                                onNext = { navigateMatch(1) },
-                                canNavigate = searchMatches.isNotEmpty(),
-                                onImeSearch = { keyboard?.hide(); focusManager.clearFocus() },
-                            )
-                        } else {
-                            ReaderToolbar(
-                                title = documentTitle,
-                                pageSubtitle = pageSubtitle,
-                                readingMode = readingMode,
-                                fullscreen = fullscreen,
-                                keepAwake = keepAwake,
-                                snapToFitWidth = snapToFitWidth,
-                                menuExpanded = menuExpanded,
-                                modeMenuExpanded = modeMenuExpanded,
-                                onBack = { if (fullscreen) changeFullscreen(false) else closeReader() },
-                                onSearch = { searchToolbarVisible = true },
-                                onPageCounter = {
-                                    goToPageText = ""
+            if (goToPageVisible) {
+                val pageCount = pageSizes.size
+                val entered = goToPageText.toIntOrNull()
+                val valid = entered != null && entered in 1..pageCount
+                AlertDialog(
+                    onDismissRequest = { goToPageVisible = false },
+                    title = { Text("Go to page") },
+                    text = {
+                        Column {
+                            Text("Enter a page from 1 to $pageCount.")
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = goToPageText,
+                                onValueChange = { value ->
+                                    goToPageText = value.filter(Char::isDigit).take(7)
                                     goToPageError = false
-                                    goToPageVisible = true
                                 },
-                                onMenuExpanded = { menuExpanded = it },
-                                onModeMenuExpanded = { modeMenuExpanded = it },
-                                onReadingMode = { mode -> changeReadingMode(mode) },
-                                onFullscreen = { changeFullscreen(!fullscreen) },
-                                onKeepAwake = {
-                                    keepAwake = it
-                                    pdfPreferences.keepAwake = it
-                                    updateKeepAwakeFlag()
-                                },
-                                onSnapToFitWidth = ::updateSnapPreference,
+                                label = { Text("Page number") },
+                                singleLine = true,
+                                isError = goToPageError,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = {
+                                    if (valid) { navigateToPage(entered!! - 1); goToPageVisible = false }
+                                    else goToPageError = true
+                                }),
+                            )
+                            if (goToPageError) Text(
+                                "Enter a page between 1 and $pageCount.",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                    }
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        AndroidView(
-                            factory = { pages },
-                            modifier = Modifier.fillMaxSize().clipToBounds(),
-                            update = { it.setBackgroundColor(if (dark) Color.rgb(24, 24, 24) else Color.rgb(232, 231, 228)) },
-                        )
-                        if (!hasPages && readerStatus.isNotBlank()) {
-                            Text(
-                                text = readerStatus,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                            )
-                        }
-                    }
-                }
-                if (goToPageVisible) {
-                    val pageCount = pageSizes.size
-                    val entered = goToPageText.toIntOrNull()
-                    val valid = entered != null && entered in 1..pageCount
-                    AlertDialog(
-                        onDismissRequest = { goToPageVisible = false },
-                        title = { Text("Go to page") },
-                        text = {
-                            Column {
-                                Text("Enter a page from 1 to $pageCount.")
-                                Spacer(Modifier.height(12.dp))
-                                OutlinedTextField(
-                                    value = goToPageText,
-                                    onValueChange = { value ->
-                                        goToPageText = value.filter(Char::isDigit).take(7)
-                                        goToPageError = false
-                                    },
-                                    label = { Text("Page number") },
-                                    singleLine = true,
-                                    isError = goToPageError,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-                                    keyboardActions = KeyboardActions(onGo = {
-                                        if (valid) { navigateToPage(entered!! - 1); goToPageVisible = false }
-                                        else goToPageError = true
-                                    }),
-                                )
-                                if (goToPageError) Text(
-                                    "Enter a page between 1 and $pageCount.",
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                if (valid) { navigateToPage(entered!! - 1); goToPageVisible = false }
-                                else goToPageError = true
-                            }, enabled = valid) { Text("Go") }
-                        },
-                        dismissButton = { TextButton(onClick = { goToPageVisible = false }) { Text("Cancel") } },
-                    )
-                }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            if (valid) { navigateToPage(entered!! - 1); goToPageVisible = false }
+                            else goToPageError = true
+                        }, enabled = valid) { Text("Go") }
+                    },
+                    dismissButton = { TextButton(onClick = { goToPageVisible = false }) { Text("Cancel") } },
+                )
             }
         }
     }
@@ -514,16 +535,17 @@ class PdfReaderActivity : ComponentActivity() {
     ) {
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp).semantics { contentDescription = "Back" }) { Text("\u2190", fontSize = 24.sp) }
-                Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = onPageCounter, enabled = hasPages, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                        Text(pageSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                IconButton(onClick = onSearch, modifier = Modifier.size(48.dp).semantics { contentDescription = "Search document" }) { Text("\u2315", fontSize = 27.sp) }
+                PdfToolbarIcon(R.drawable.ic_kana_back, R.string.pdf_navigate_back, onBack)
+                PdfToolbarTitle(
+                    title = title,
+                    pageCounter = pageSubtitle,
+                    canNavigate = hasPages,
+                    onPageCounter = onPageCounter,
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                )
+                PdfToolbarIcon(R.drawable.ic_kana_search, R.string.pdf_search_document, onSearch)
                 Box {
-                    IconButton(onClick = { onMenuExpanded(true) }, modifier = Modifier.size(48.dp).semantics { contentDescription = "More PDF options" }) { Text("\u22ee", fontSize = 24.sp) }
+                    PdfToolbarIcon(R.drawable.ic_kana_more, R.string.pdf_more_options, { onMenuExpanded(true) })
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { onMenuExpanded(false) }) {
                         DropdownMenuItem(text = { Text("Go to page") }, enabled = hasPages, leadingIcon = { Text("#") }, onClick = {
                             onMenuExpanded(false); onPageCounter()
@@ -680,6 +702,16 @@ class PdfReaderActivity : ComponentActivity() {
         }
     }
 
+    private fun navigateToDocumentStart() {
+        val firstPage = pageSizes.firstOrNull() ?: return
+        val scale = pages.zoomScale
+        pages.cancelZoomWork()
+        // Anchors describe the viewport center. Put that center half a viewport below page one's top.
+        val fractionY = viewportHeight / (2f * scale * pageHeight(firstPage))
+        restoreReadingAnchor(ReadingAnchor(0, .5f, fractionY, scale))
+        scheduleCheckpoint()
+    }
+
     private fun changeFullscreen(enabled: Boolean) {
         if (fullscreen == enabled) return
         fullscreen = enabled
@@ -728,8 +760,10 @@ class PdfReaderActivity : ComponentActivity() {
             restoreListener = OneShotPreDrawListener.add(pages) {
                 if (pendingAnchor !== anchor || layoutManager !== manager) return@add
                 if (pages.isLayoutRequested) {
-                    // A new layout is already pending. Recheck after that traversal.
+                    // A chrome recomposition can leave a layout pending after this pre-draw.
+                    // Request a frame so the anchor can settle even while the reader is idle.
                     awaitLayout()
+                    pages.postInvalidateOnAnimation()
                 } else {
                     cancelAnchorRestore()
                     val child = manager.findViewByPosition(page) as? PdfPageView
@@ -773,8 +807,8 @@ class PdfReaderActivity : ComponentActivity() {
         clampedAnchor = null
         pageTurnAnimator?.cancel()
         readerStatus = "Opening PDF..."
-        pageSubtitle = "0 pages"
         subtitlePage = RecyclerView.NO_POSITION
+        awayFromDocumentStart = false
         pageSizes = emptyList()
         hasPages = false
         updateDocumentContentHeight()
@@ -794,7 +828,6 @@ class PdfReaderActivity : ComponentActivity() {
                 updateRecentsTitle(opened.title)
                 pageSizes = opened.sizes
                 hasPages = pageSizes.isNotEmpty()
-                pageSubtitle = if (pageSizes.isEmpty()) "0 pages" else "Page 1 of ${pageSizes.size}"
                 subtitlePage = if (pageSizes.isEmpty()) RecyclerView.NO_POSITION else 0
                 updateDocumentContentHeight()
                 adapter.submit(pageSizes)
@@ -1021,6 +1054,20 @@ class PdfReaderActivity : ComponentActivity() {
             coordinator.updateViewport(range, pageSizes.size, renderWidth, ::onRendered)
         }
         updatePageSubtitle(first)
+        updateDocumentStart()
+    }
+
+    private fun updateDocumentStart() {
+        if (pendingAnchor != null || pageSizes.isEmpty()) return
+        val firstPage = layoutManager.findViewByPosition(0) as? PdfPageView
+        if (firstPage == null) {
+            awayFromDocumentStart = true
+            return
+        }
+        val paginated = pages.isPaginatedMode
+        val pageTop = firstPage.top + if (paginated) firstPage.pageFrame().top else 0f
+        val visibleTop = pageTop * pages.zoomScale + pages.translateY
+        awayFromDocumentStart = visibleTop < -1f || (paginated && abs(firstPage.left) > 1)
     }
 
     private fun updateSharpViewport() {
@@ -1124,7 +1171,6 @@ class PdfReaderActivity : ComponentActivity() {
         val page = anchor?.let(pages::getChildAdapterPosition)?.takeIf { it in pageSizes.indices } ?: first
         if (page !in pageSizes.indices || page == subtitlePage) return
         subtitlePage = page
-        pageSubtitle = "Page ${page + 1} of ${pageSizes.size}"
     }
 
     private fun updateDocumentContentHeight() {

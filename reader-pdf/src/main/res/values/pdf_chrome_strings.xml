@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pdf_navigate_back">Back</string>
+    <string name="pdf_search_document">Search document</string>
+    <string name="pdf_more_options">More PDF options</string>
+    <string name="pdf_page_counter">Page %1$d of %2$d</string>
+    <string name="pdf_no_pages">0 pages</string>
+    <string name="pdf_go_to_page">Go to page</string>
+    <string name="pdf_go_to_top">Go to top</string>
+</resources>

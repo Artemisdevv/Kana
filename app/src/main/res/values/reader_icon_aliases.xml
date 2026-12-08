@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="drawable" name="ic_back">@drawable/ic_kana_back</item>
+    <item type="drawable" name="ic_search">@drawable/ic_kana_search</item>
+    <item type="drawable" name="ic_passage_more">@drawable/ic_kana_more</item>
+</resources>
