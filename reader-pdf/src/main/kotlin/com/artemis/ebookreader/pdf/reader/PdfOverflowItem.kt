@@ -3,6 +3,7 @@ package com.artemis.ebookreader.pdf.reader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -29,10 +30,9 @@ internal fun PdfOverflowItem(
     checked: Boolean? = null,
     onClick: () -> Unit,
 ) {
-    val rowShape = MaterialTheme.shapes.medium
     val rowSurface = Modifier
         .padding(horizontal = 6.dp, vertical = 2.dp)
-        .clip(rowShape)
+        .clip(RoundedCornerShape(20.dp))
         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
     DropdownMenuItem(
         text = {

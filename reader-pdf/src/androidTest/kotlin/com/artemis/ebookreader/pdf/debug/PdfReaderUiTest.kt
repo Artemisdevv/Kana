@@ -2,13 +2,18 @@ package com.artemis.ebookreader.pdf.debug
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiSelector
 import com.artemis.ebookreader.pdf.reader.PdfReaderActivity
@@ -47,7 +52,40 @@ class PdfReaderUiTest {
         val viewport = device.findObject(UiSelector().description("PDF document pages"))
         val previous = device.findObject(UiSelector().description("Previous match"))
         val next = device.findObject(UiSelector().description("Next match"))
-        fun awaitText(text: String) = assertTrue(text, device.findObject(UiSelector().text(text)).waitForExists(5_000))
+        fun awaitToolbar(description: String, condition: (List<AccessibilityNodeInfo>) -> Boolean) {
+            fun nodes(node: AccessibilityNodeInfo?): Sequence<AccessibilityNodeInfo> = sequence {
+                if (node == null) return@sequence
+                yield(node)
+                for (index in 0 until node.childCount) yieldAll(nodes(node.getChild(index)))
+            }
+            val automation = instrumentation.uiAutomation
+            var observed: List<AccessibilityNodeInfo>
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            do {
+                // Some Compose nodes from the previous toolbar survive in the automation cache.
+                if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                val root = automation.rootInActiveWindow
+                root?.refresh()
+                observed = nodes(root).toList()
+                if (condition(observed)) return
+                SystemClock.sleep(80)
+            } while (SystemClock.uptimeMillis() < deadline)
+            var counter = ""
+            instrumentation.runOnMainSync { counter = activity.searchCountForDiagnostics }
+            error("Expected $description, reader counter '$counter', " +
+                "accessibility labels ${observed.mapNotNull { it.text ?: it.contentDescription }}")
+        }
+
+        fun awaitText(text: String) = awaitToolbar("'$text'") { nodes -> nodes.any { it.text?.toString() == text } }
+
+        fun enterQuery(query: String) {
+            val editor = checkNotNull(instrumentation.uiAutomation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
+            val arguments = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query)
+            }
+            assertTrue("Search field should accept $query",
+                editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
+        }
 
         fun openSearch() {
             search.click()
@@ -90,7 +128,7 @@ class PdfReaderUiTest {
                 awaitMain { activity.modeReadyForDiagnostics }
                 openSearch()
                 assertFalse(clear.exists())
-                assertTrue(field.setText("text"))
+                enterQuery("text")
                 awaitText("1 of 2 matches")
                 device.pressBack()
                 awaitIme(activity, visible = false)
@@ -108,10 +146,14 @@ class PdfReaderUiTest {
                 awaitMain { activity.modeReadyForDiagnostics && activity.selectedSearchPageForDiagnostics == 0 }
                 instrumentation.runOnMainSync { assertEquals(2f, activity.zoomScaleForDiagnostics, .01f) }
 
-                clear.click()
+                checkNotNull(device.findObject(By.desc("Clear search"))).click()
                 awaitMain { activity.searchMatchCountForDiagnostics == 0 && activity.searchCountForDiagnostics.isEmpty() }
-                assertTrue(clear.waitUntilGone(3_000))
-                assertTrue(field.setText("missingword"))
+                awaitToolbar("an empty search field without the clear action") { nodes ->
+                    nodes.any { it.isEditable } && nodes.none { it.contentDescription?.toString() == "Clear search" }
+                }
+                field.click()
+                awaitIme(activity, visible = true)
+                enterQuery("missingword")
                 awaitText("No matches")
                 assertFalse(next.isEnabled)
                 close.click()
@@ -134,6 +176,137 @@ class PdfReaderUiTest {
             awaitMain { activity.fullscreenForDiagnostics }
             device.pressBack()
             awaitMain { !activity.fullscreenForDiagnostics }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            file.delete()
+        }
+    }
+
+    @Test
+    fun goToPageThenScrollsBackToDocumentStart() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val file = File.createTempFile("pdf-page-navigation-scroll", ".pdf", context.cacheDir)
+        val document = PdfDocument()
+        try {
+            repeat(8) { index ->
+                val page = document.startPage(PdfDocument.PageInfo.Builder(400, 950, index + 1).create())
+                page.canvas.drawColor(Color.WHITE)
+                page.canvas.drawText(
+                    "Text on PDF page ${index + 1}",
+                    24f,
+                    80f,
+                    Paint().apply { color = Color.BLACK; textSize = 32f },
+                )
+                document.finishPage(page)
+            }
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+        val activity = instrumentation.startActivitySync(
+            Intent(context, PdfReaderActivity::class.java).setData(Uri.fromFile(file))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
+        val device = UiDevice.getInstance(instrumentation)
+        fun page(page: Int) = device.findObject(UiSelector().text("Page $page of 8"))
+        try {
+            assertTrue(page(1).waitForExists(5_000))
+            device.waitForIdle()
+            assertTrue(page(1).click())
+            device.waitForIdle()
+            val field = device.findObject(UiSelector().className("android.widget.EditText"))
+            assertTrue("Go to page dialog should expose its numeric input", field.waitForExists(7_000))
+            assertTrue(field.setText("7"))
+            assertTrue(device.findObject(UiSelector().text("7")).waitForExists(2_000))
+            val go = device.findObject(UiSelector().text("Go"))
+            repeat(40) {
+                if (go.isEnabled) return@repeat
+                SystemClock.sleep(50)
+            }
+            assertTrue(go.isEnabled)
+            go.click()
+            var requestedPageTop: Float? = null
+            val layoutDeadline = SystemClock.uptimeMillis() + 5_000
+            while (requestedPageTop == null && SystemClock.uptimeMillis() < layoutDeadline) {
+                instrumentation.runOnMainSync { requestedPageTop = activity.pageTopForDiagnostics(6) }
+                if (requestedPageTop == null) SystemClock.sleep(50)
+            }
+            assertTrue("Requested page should be laid out after Go", requestedPageTop != null)
+            instrumentation.runOnMainSync {
+                assertEquals(
+                    activity.viewportContentTopForDiagnostics,
+                    requestedPageTop!!,
+                    2f,
+                )
+            }
+            val viewport = device.findObject(UiSelector().description("PDF document pages")).bounds
+            repeat(20) {
+                if (page(1).exists()) return@repeat
+                assertTrue(device.swipe(
+                    viewport.centerX(), viewport.top + viewport.height() / 4,
+                    viewport.centerX(), viewport.top + viewport.height() * 3 / 4,
+                    8,
+                ))
+                SystemClock.sleep(100)
+            }
+            assertTrue("Continuous scrolling should return to page 1 after a page jump", page(1).waitForExists(3_000))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            file.delete()
+        }
+    }
+
+    @Test
+    fun goToLastPageAtZoomClampsToTheNaturalDocumentBottom() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val file = File.createTempFile("pdf-last-page-boundary", ".pdf", context.cacheDir)
+        val document = PdfDocument()
+        try {
+            listOf(516, 450).forEachIndexed { index, height ->
+                val page = document.startPage(PdfDocument.PageInfo.Builder(400, height, index + 1).create())
+                page.canvas.drawColor(Color.WHITE)
+                page.canvas.drawText("Boundary test page ${index + 1}", 24f, 80f, Paint().apply {
+                    color = Color.BLACK
+                    textSize = 32f
+                })
+                document.finishPage(page)
+            }
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+        val activity = instrumentation.startActivitySync(
+            Intent(context, PdfReaderActivity::class.java).setData(Uri.fromFile(file))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
+        val device = UiDevice.getInstance(instrumentation)
+        try {
+            awaitMain { activity.readyForDiagnostics && activity.pageCountForDiagnostics == 2 }
+            instrumentation.runOnMainSync { activity.setZoomForDiagnostics(1.18f) }
+            val counter = device.findObject(UiSelector().text("Page 1 of 2"))
+            assertTrue("Page counter should be visible", counter.waitForExists(5_000))
+            assertTrue(counter.click())
+            val field = device.findObject(UiSelector().className("android.widget.EditText"))
+            assertTrue("Go to page dialog should expose its numeric input", field.waitForExists(5_000))
+            assertTrue(field.setText("2"))
+            val go = device.findObject(UiSelector().text("Go"))
+            val enableDeadline = SystemClock.uptimeMillis() + 3_000
+            while (!go.isEnabled && SystemClock.uptimeMillis() < enableDeadline) SystemClock.sleep(50)
+            assertTrue("Go should be enabled for the last page", go.isEnabled)
+            go.click()
+
+            assertTrue(field.waitUntilGone(5_000))
+            awaitMain { activity.modeReadyForDiagnostics }
+            instrumentation.runOnMainSync {
+                val lastPageBottom = checkNotNull(activity.pageBottomForDiagnostics(1))
+                assertTrue(
+                    "Last page should stop at the natural document bottom; bottom=${lastPageBottom}, " +
+                        "viewport=${activity.viewportHeightForDiagnostics}",
+                    activity.viewportHeightForDiagnostics - lastPageBottom in 0f..48f,
+                )
+            }
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
             file.delete()
@@ -174,8 +347,14 @@ class PdfReaderUiTest {
         fun goToSecondPage() {
             pageCounter(1).click()
             assertTrue(device.findObject(UiSelector().text("Go to page")).waitForExists(3_000))
-            assertTrue(device.findObject(UiSelector().className("android.widget.EditText")).setText("2"))
-            device.findObject(UiSelector().text("Go")).click()
+            val pageField = device.findObject(UiSelector().className("android.widget.EditText"))
+            assertTrue(pageField.isFocused)
+            awaitIme(activity, visible = true)
+            assertEquals("1", pageField.text)
+            assertTrue(pageField.setText("84"))
+            assertTrue(device.findObject(UiSelector().textContains("1 to 3")).waitForExists(3_000))
+            assertTrue(pageField.setText("2"))
+            device.pressEnter()
             requirePage(2)
             assertTrue(goToTop.waitForExists(3_000))
         }

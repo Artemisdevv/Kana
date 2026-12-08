@@ -6,5 +6,10 @@
     <string name="pdf_page_counter">Page %1$d of %2$d</string>
     <string name="pdf_no_pages">0 pages</string>
     <string name="pdf_go_to_page">Go to page</string>
+    <string name="pdf_go_to_page_supporting">Enter a page number from 1 to %1$d.</string>
+    <string name="pdf_go_to_page_invalid">Enter a page number from 1 to %1$d.</string>
+    <string name="pdf_page_number">Page number</string>
+    <string name="pdf_cancel">Cancel</string>
+    <string name="pdf_go">Go</string>
     <string name="pdf_go_to_top">Go to top</string>
 </resources>

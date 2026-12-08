@@ -8,10 +8,13 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** A viewport-centred point in page coordinates, independent of screen size. */
-data class PdfReadingPosition(val page: Int, val x: Float, val y: Float, val zoom: Float) {
-    fun progression(pageCount: Int): Double =
-        if (pageCount <= 0) 0.0 else ((page.toDouble() + y) / pageCount).coerceIn(0.0, 1.0)
-}
+data class PdfReadingPosition(
+    val page: Int,
+    val x: Float,
+    val y: Float,
+    val zoom: Float,
+    val currentPageIndex: Int = page,
+)
 
 interface PdfReadingSession {
     val position: PdfReadingPosition?
@@ -54,14 +57,14 @@ class PdfReaderPreferences(context: Context) {
         get() = store.getBoolean(EXTERNAL_HISTORY, false)
         set(value) { store.edit().putBoolean(EXTERNAL_HISTORY, value).apply() }
 
-    val externalHistoryChanges = callbackFlow {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == EXTERNAL_HISTORY || key == null) trySend(externalHistory)
-        }
+    fun <T> observe(read: PdfReaderPreferences.() -> T) = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(read()) }
         store.registerOnSharedPreferenceChangeListener(listener)
-        trySend(externalHistory)
+        trySend(read())
         awaitClose { store.unregisterOnSharedPreferenceChangeListener(listener) }
     }.distinctUntilChanged()
+
+    val externalHistoryChanges = observe { externalHistory }
 
     private companion object {
         const val EXTERNAL_HISTORY = "external_history"

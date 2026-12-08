@@ -2,7 +2,10 @@
 <resources>
     <string name="pdf_reading_mode">Reading mode</string>
     <string name="pdf_mode_continuous">Continuous</string>
+    <string name="pdf_mode_continuous_description">Scroll vertically through pages.</string>
     <string name="pdf_mode_paginated">Paginated</string>
+    <string name="pdf_mode_paginated_description">Swipe horizontally between pages.</string>
+    <string name="pdf_done">Done</string>
     <string name="pdf_fullscreen">Fullscreen</string>
     <string name="pdf_snap_to_fit_width">Snap to fit width</string>
     <string name="pdf_keep_screen_awake">Keep screen awake</string>

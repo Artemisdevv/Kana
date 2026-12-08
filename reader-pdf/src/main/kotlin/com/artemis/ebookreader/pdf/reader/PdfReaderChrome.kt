@@ -1,9 +1,13 @@
 package com.artemis.ebookreader.pdf.reader
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -17,11 +21,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,6 +50,62 @@ import com.artemis.ebookreader.pdf.R
 interface PdfReaderThemeHost {
     @Composable
     fun PdfReaderTheme(content: @Composable (dark: Boolean) -> Unit)
+}
+
+private const val SearchToolbarTransitionMillis = 190
+
+@Composable
+internal fun PdfToolbarTransition(
+    transition: Transition<Boolean>,
+    modifier: Modifier,
+    search: @Composable () -> Unit,
+    reader: @Composable () -> Unit,
+    document: @Composable () -> Unit,
+) {
+    val readerHeight = remember { mutableIntStateOf(0) }
+    val readerAlpha = transition.animateFloat(
+        transitionSpec = { tween(SearchToolbarTransitionMillis) },
+        label = "PDF reader toolbar opacity",
+    ) { searching -> if (searching) 0f else 1f }
+
+    Layout(
+        modifier = modifier,
+        content = {
+            val semantics = if (transition.targetState) Modifier.clearAndSetSemantics {} else Modifier
+            Box(Modifier.onSizeChanged { readerHeight.intValue = it.height }.then(semantics)) { reader() }
+            Box {
+                transition.AnimatedVisibility(
+                    visible = { it },
+                    enter = fadeIn(tween(SearchToolbarTransitionMillis)) + expandVertically(
+                        animationSpec = tween(SearchToolbarTransitionMillis),
+                        expandFrom = Alignment.Top,
+                        initialHeight = { readerHeight.intValue.coerceAtMost(it) },
+                    ),
+                    exit = fadeOut(tween(SearchToolbarTransitionMillis)) + shrinkVertically(
+                        animationSpec = tween(SearchToolbarTransitionMillis),
+                        shrinkTowards = Alignment.Top,
+                        targetHeight = { readerHeight.intValue.coerceAtMost(it) },
+                    ),
+                ) { search() }
+            }
+            document()
+        },
+    ) { (readerToolbar, searchToolbar, documentContent), constraints ->
+        val toolbarConstraints = constraints.copy(minHeight = 0)
+        val readerPlaceable = readerToolbar.measure(toolbarConstraints)
+        val searchPlaceable = searchToolbar.measure(toolbarConstraints)
+        val documentPlaceable = documentContent.measure(
+            Constraints.fixed(constraints.maxWidth, constraints.maxHeight - readerPlaceable.height),
+        )
+        // Keep the PDF measured below the normal toolbar while search expands over it.
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            documentPlaceable.placeRelative(0, readerPlaceable.height)
+            if (readerAlpha.value > 0f) {
+                readerPlaceable.placeRelativeWithLayer(0, 0, zIndex = 1f) { alpha = readerAlpha.value }
+            }
+            searchPlaceable.placeRelative(0, 0, zIndex = 2f)
+        }
+    }
 }
 
 @Composable
