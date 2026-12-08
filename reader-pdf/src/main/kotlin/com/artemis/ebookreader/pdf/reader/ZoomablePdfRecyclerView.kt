@@ -6,9 +6,12 @@ import android.graphics.Canvas
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
+import android.widget.OverScroller
 import androidx.recyclerview.widget.RecyclerView
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Applies a stable content transform over the virtualized list, leaving row geometry untouched. */
@@ -84,6 +87,19 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
     private var ownsGesture = false
     private var gestureAxis = GestureAxis.UNKNOWN
 
+    /** Set when a touch stops an active fling; cleared once the finger moves or lifts. */
+    private var touchStoppedFling = false
+
+    /** Callback reporting the document region visible through the zoomed canvas transform. */
+    var onZoomedViewportChanged: ((docTop: Float, docBottom: Float) -> Unit)? = null
+    /** Set while the RecyclerView is scrolled programmatically to attach zoomed-visible pages. */
+    internal var isProgrammaticScroll = false
+
+    private var velocityTracker: VelocityTracker? = null
+    private val scroller = OverScroller(context)
+    private var lastScrollerX = 0f
+    private var lastScrollerY = 0f
+
     private enum class GestureAxis { UNKNOWN, HORIZONTAL, VERTICAL, DIAGONAL }
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -156,7 +172,11 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> isTouchInProgress = false
         }
         scaleDetector.onTouchEvent(event)
-        gestureDetector.onTouchEvent(event)
+        // A touch that stops an active fling must not be counted as a tap candidate (no double-tap
+        // zoom or control toggle from a pure touch-to-stop). Gesture detection resumes on the next
+        // event once the scroller is finished.
+        val skipGestureTap = event.actionMasked == MotionEvent.ACTION_DOWN && zoomScale > 1f && !scroller.isFinished
+        if (!skipGestureTap) gestureDetector.onTouchEvent(event)
 
         if (event.actionMasked == MotionEvent.ACTION_DOWN) ownsGesture = false
         ownsGesture = ownsGesture || zoomScale > 1f || event.pointerCount > 1 || scaling || handledDoubleTap
@@ -193,9 +213,17 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (!handledDoubleTap) resetAnimator?.cancel()
+                if (event.actionMasked == MotionEvent.ACTION_DOWN && !scroller.isFinished) {
+                    // Immediate touch-to-stop: kill inertial movement at the current position so the
+                    // finger can resume dragging from here without lifting again.
+                    scroller.forceFinished(true)
+                    touchStoppedFling = true
+                }
                 lastX = event.x
                 lastY = event.y
                 hasLastPoint = true
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                     gestureStartX = event.x
                     gestureStartY = event.y
@@ -211,6 +239,8 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                touchStoppedFling = false
+                velocityTracker?.addMovement(event)
                 if (!scaling && event.pointerCount == 1 && hasLastPoint && !pageTurnStarted) {
                     val x = event.x
                     val y = event.y
@@ -240,12 +270,19 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
                 pageTurnStarted = true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touchStoppedFling = false
                 hasLastPoint = false
+                velocityTracker?.addMovement(event)
                 if (event.actionMasked == MotionEvent.ACTION_UP && canTurnPage(event.x - gestureStartX)) {
                     lastPageTurnTriggeredForDiagnostics = true
                     onFreshPageTurn?.invoke(turnDirectionAtDown)
                 }
-                if (!scaling) settleLater()
+                if (!scaling) {
+                    if (event.actionMasked == MotionEvent.ACTION_UP) startFlingIfNeeded()
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    settleLater()
+                }
                 turnDirectionAtDown = 0
                 pageTurnStarted = false
                 gestureAxis = GestureAxis.UNKNOWN
@@ -265,24 +302,137 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         clampTranslation(newScale)
         onZoomChanged?.invoke(zoomScale)
         postInvalidateOnAnimation()
+        fireZoomedViewportChanged()
     }
 
-    private fun panBy(dx: Float, dy: Float) {
+    /**
+     * Pans by [dx]/[dy] screen units. Returns true if any movement was applied.
+     *
+     * At zoom above 1f the viewport is moved through the canvas transform. To keep pages
+     * attached while they pan into view the RecyclerView is scrolled in lockstep and
+     * [translateY] is compensated so the visual document position stays exact.
+     */
+    private fun panBy(dx: Float, dy: Float): Boolean {
+        val scale = zoomScale
+        var moved = false
+
         val nextX = translateX + dx
+        val (minX, maxX) = horizontalBounds(scale)
+        val clampedX = nextX.coerceIn(minX, maxX)
+        if (clampedX != translateX) moved = true
+        translateX = clampedX
+
+        val yMoved = if (scale > 1f && !isPaginatedMode) panByZoomed(dy) else panByNormal(dy)
+        moved = moved || yMoved
+
+        onZoomChanged?.invoke(zoomScale)
+        postInvalidateOnAnimation()
+        fireZoomedViewportChanged()
+        return moved
+    }
+
+    /** Scale <= 1 (or paginated): existing canvas-only panning with overflow correction. */
+    private fun panByNormal(dy: Float): Boolean {
+        val scale = zoomScale
         val nextY = translateY + dy
-        val (minX, maxX) = horizontalBounds(zoomScale)
-        val (minY, maxY) = verticalBounds(zoomScale)
+        val (minY, maxY) = verticalBounds(scale)
         val overflowY = when {
             nextY < minY -> nextY - minY
             nextY > maxY -> nextY - maxY
             else -> 0f
         }
-        translateX = nextX.coerceIn(minX, maxX)
-        translateY = nextY.coerceIn(minY, maxY)
+        val clampedY = nextY.coerceIn(minY, maxY)
+        val moved = clampedY != translateY
+        translateY = clampedY
         if (!isPaginatedMode && overflowY != 0f) scrollBy(0, (-overflowY / zoomScale).roundToInt())
-        onZoomChanged?.invoke(zoomScale)
+        return moved
+    }
+
+    /**
+     * Scale > 1 continuous: move the visible document region by [dy] screen units while
+     * scrolling the RecyclerView to keep newly visible pages attached, compensating
+     * [translateY] so the visual document position does not jump.
+     */
+    private fun panByZoomed(dy: Float): Boolean {
+        val scale = zoomScale
+        val currentSY = computeVerticalScrollOffset().toFloat()
+        val currentDocTop = currentSY - translateY / scale
+        val newDocTop = currentDocTop - dy / scale
+
+        val contentHeight = maxOf(documentContentHeight, height.toFloat())
+        val maxDocTop = (contentHeight - height / scale).coerceAtLeast(0f)
+        val clampedDocTop = newDocTop.coerceIn(0f, maxDocTop)
+        val maxSY = (contentHeight - height).coerceAtLeast(0f)
+        val newSY = clampedDocTop.coerceIn(0f, maxSY)
+        val newTranslateY = (newSY - clampedDocTop) * scale
+
+        val yMoved = abs(newTranslateY - translateY) > 0.001f || abs(newSY - currentSY) > 0.001f
+        translateY = newTranslateY
+
+        val syDelta = newSY - currentSY
+        if (syDelta.roundToInt() != 0) {
+            isProgrammaticScroll = true
+            scrollBy(0, syDelta.roundToInt())
+            isProgrammaticScroll = false
+        }
+        return yMoved
+    }
+
+    /** Reports the document region currently visible through the zoomed canvas transform. */
+    private fun fireZoomedViewportChanged() {
+        if (zoomScale <= 1f || isPaginatedMode) return
+        val sy = computeVerticalScrollOffset().toFloat()
+        val docTop = sy - translateY / zoomScale
+        val docBottom = docTop + height / zoomScale
+        onZoomedViewportChanged?.invoke(docTop, docBottom)
+    }
+
+    /** Starts an inertial fling on ACTION_UP when velocity exceeds the fling threshold. */
+    private fun startFlingIfNeeded() {
+        velocityTracker?.let { vt ->
+            vt.computeCurrentVelocity(1000)
+            val vx = vt.xVelocity
+            val vy = vt.yVelocity
+            if (abs(vx) > minFlingVelocity || abs(vy) > minFlingVelocity) {
+                startFling(vx, vy)
+            }
+        }
+    }
+
+    private val minFlingVelocity: Float
+        get() = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
+
+    private fun startFling(vx: Float, vy: Float) {
+        val scale = zoomScale
+        val sy = computeVerticalScrollOffset().toFloat()
+        val (minX, maxX) = horizontalBounds(scale)
+        val (minY, maxY) = verticalBounds(scale, sy)
+        scroller.fling(
+            translateX.toInt(), translateY.toInt(), vx.toInt(), vy.toInt(),
+            minX.toInt(), maxX.toInt(), minY.toInt(), maxY.toInt()
+        )
+        lastScrollerX = translateX
+        lastScrollerY = translateY
         postInvalidateOnAnimation()
-        settleLater()
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            val cx = scroller.currX.toFloat()
+            val cy = scroller.currY.toFloat()
+            val dx = cx - lastScrollerX
+            val dy = cy - lastScrollerY
+            lastScrollerX = cx
+            lastScrollerY = cy
+            val moved = panBy(dx, dy)
+            if (!moved && (dx != 0f || dy != 0f)) scroller.forceFinished(true)
+            postInvalidateOnAnimation()
+        } else {
+            lastScrollerX = 0f
+            lastScrollerY = 0f
+            settleLater()
+        }
+        super.computeScroll()
     }
 
     private fun clampTranslation(scale: Float = zoomScale) {
@@ -309,6 +459,15 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         }
         val contentHeight = maxOf(documentContentHeight, height.toFloat())
         return if (contentHeight * scale <= height) 0f to 0f else (height - contentHeight * scale) to 0f
+    }
+
+    /** Vertical [translateY] bounds when the RecyclerView is scrolled to [sy] document units. */
+    private fun verticalBounds(scale: Float, sy: Float): Pair<Float, Float> {
+        if (isPaginatedMode && paginatedPageHeight > 0f) {
+            return verticalBounds(scale)
+        }
+        val contentHeight = maxOf(documentContentHeight, height.toFloat())
+        return if (contentHeight * scale <= height) 0f to 0f else (scale * sy - scale * contentHeight + height) to (scale * sy)
     }
 
     private fun animateTo(target: Float, focusX: Float, focusY: Float) {
@@ -376,6 +535,9 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
     fun cancelZoomWork() {
         resetAnimator?.cancel()
         settleRunnable?.let(::removeCallbacks)
+        scroller.forceFinished(true)
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     override fun onDetachedFromWindow() {
