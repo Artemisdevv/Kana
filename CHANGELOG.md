@@ -10,14 +10,6 @@
 - **Paginated → Continuous on the final page:** Mode switching now clamps the restored viewport to natural document boundaries instead of centering the last page and leaving unreachable blank space below it.
 - **Theme-aware page background:** Page background respects system dark mode (AMOLED black) in both Continuous and Paginated mode.
 
-### PDF support
-
-- Import PDFs into Kana alongside EPUBs, or open them directly from another app. Add an external PDF to your library from the reader, or opt in to showing external PDFs in History.
-- Read in Continuous or Paginated mode. Pinch to zoom, pan across a zoomed page, snap to fit width, or enter fullscreen. Kana saves your exact reading position and zoom.
-- Search selectable PDF text, highlight matches, and move between results. Use Go to page for a specific page or the floating button to return to the start. Search and Go to page keep the document viewport steady when the keyboard opens.
-- Track progress by page across Home, Library, History, and Book Details. Filter the Library by EPUB and PDF.
-- Manage PDF reading mode, fullscreen, snap to fit width, keep screen awake, and external PDF history under **Settings → PDF preferences**. EPUB reading preferences remain under **EPUB preferences**.
-
 ## v1.3.0
 
 ### PDF support
