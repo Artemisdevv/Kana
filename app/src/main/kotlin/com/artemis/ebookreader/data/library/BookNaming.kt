@@ -19,4 +19,4 @@ internal fun Book.matchesSearch(term: String): Boolean =
         title.contains(term, ignoreCase = true) || authorLine.contains(term, ignoreCase = true)
 
 internal fun ShelfBook.matchesSearch(term: String): Boolean =
-    book.matchesSearch(term) || (format == BookFormat.Pdf.extension && format.equals(term, ignoreCase = true))
+    book.matchesSearch(term) || (format != BookFormat.Epub.extension && format.substringBefore('.').equals(term, ignoreCase = true))

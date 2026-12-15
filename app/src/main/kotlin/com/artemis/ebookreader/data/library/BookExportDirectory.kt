@@ -30,9 +30,9 @@ internal class BookExportDirectory(resolver: ContentResolver, tree: Uri) {
 
     data class Destination(val uri: Uri, val name: String)
 
-    fun create(preferred: String, format: BookFormat): Destination {
-        val candidate = names.next(preferred, format.extension) ?: throw IOException("Could not find an unused filename")
-        val uri = DocumentsContract.createDocument(resolver, parent, format.mimeType, candidate)
+    fun create(preferred: String, format: BookFormat, extension: String = format.extension): Destination {
+        val candidate = names.next(preferred, extension) ?: throw IOException("Could not find an unused filename")
+        val uri = DocumentsContract.createDocument(resolver, parent, format.mimeFor(extension), candidate)
             ?: throw IOException("Could not create the export document")
         if (uri.authority != parent.authority) throw IOException("Invalid export document provider")
         // A provider must return a new document. Never write to one already listed in the directory.

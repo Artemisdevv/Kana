@@ -33,7 +33,13 @@ internal fun copyAndHash(
     return CopiedBook(digest.digest().toHexString(), size)
 }
 
-internal fun bookFilename(sourceName: String?): String? = filenameStem(sourceName, "epub")
+internal fun bookFilename(sourceName: String?): String? = filenameStem(sourceName, when {
+    sourceName?.endsWith(".azw3", true) == true -> "azw3"
+    sourceName?.endsWith(".mobi", true) == true -> "mobi"
+    sourceName?.endsWith(".fb2.zip", true) == true -> "fb2.zip"
+    sourceName?.endsWith(".fb2", true) == true -> "fb2"
+    else -> "epub"
+})
 
 internal fun bookTitle(metadataTitle: String?, sourceName: String?, fallback: String? = null): String? =
     metadataTitle?.trim()?.takeUnless(String::isBlank)

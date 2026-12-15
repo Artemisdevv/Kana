@@ -18,12 +18,15 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 
-@Entity(tableName = "imported_files")
+@Entity(tableName = "imported_files", indices = [Index(value = ["sourceSha256"], unique = true)])
 internal data class ImportedFile(
     @PrimaryKey val sha256: String,
     val format: String,
     val byteLength: Long,
     val state: String,
+    val sourceSha256: String? = null,
+    val sourceBytes: Long? = null,
+    val converterVersion: Int? = null,
 )
 
 @Entity(
@@ -118,7 +121,7 @@ internal data class DetailsRecord(
 
 private const val ShelfColumns = """
     SELECT b.*, (f.state = 'PRESENT') AS available, s.lastReadAt, s.section, s.progression,
-           f.byteLength AS fileSize, f.format, CASE WHEN f.format = 'pdf' THEN s.locator END AS pdfCheckpoint
+           COALESCE(f.sourceBytes, f.byteLength) AS fileSize, f.format, CASE WHEN f.format = 'pdf' THEN s.locator END AS pdfCheckpoint
     FROM books b JOIN imported_files f ON b.assetSha256 = f.sha256
 """
 private const val HistoryOrder = " ORDER BY s.lastReadAt DESC, b.bookId ASC"
@@ -148,7 +151,7 @@ internal abstract class LibraryDao {
 
     @Query("""
         SELECT b.*, (f.state = 'PRESENT') AS available, s.lastReadAt, s.section, s.progression,
-            f.byteLength AS fileSize, f.format, s.locator AS checkpoint,
+            COALESCE(f.sourceBytes, f.byteLength) AS fileSize, f.format, s.locator AS checkpoint,
             CASE WHEN f.format = 'pdf' THEN s.locator END AS pdfCheckpoint,
             (SELECT COUNT(*) FROM bookmarks m WHERE m.bookId = b.bookId) AS bookmarkCount
         FROM books b JOIN imported_files f ON f.sha256 = b.assetSha256
@@ -165,6 +168,9 @@ internal abstract class LibraryDao {
 
     @Query("SELECT * FROM books WHERE assetSha256 = :sha256")
     abstract suspend fun bookByDigest(sha256: String): Book?
+
+    @Query("SELECT * FROM imported_files WHERE sourceSha256 = :digest")
+    abstract suspend fun convertedFile(digest: String): ImportedFile?
 
     @Query("SELECT * FROM imported_files WHERE sha256 = :sha256")
     abstract suspend fun file(sha256: String): ImportedFile?
@@ -365,12 +371,12 @@ internal abstract class LibraryDao {
         Book::class, ImportedFile::class, ReadingState::class, Bookmark::class, Highlight::class,
         PaginationCacheEntry::class, ExternalPdfReading::class,
     ],
-    version = 7,
+    version = 8,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
-        AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
     ],
 )
 internal abstract class LibraryDatabase : RoomDatabase() {

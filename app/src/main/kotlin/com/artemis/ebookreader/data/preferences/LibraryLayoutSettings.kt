@@ -86,6 +86,7 @@ internal class LibraryLayoutSettings(private val store: DataStore<Preferences>, 
             val current = values.fileTypes()
             val updated = if (included) current + format else current - format
             if (updated.isNotEmpty() && updated != current) {
+                values[FilterVersion] = 4
                 values[FileTypes] = updated.mapTo(mutableSetOf(), BookFormat::extension)
             }
         }
@@ -100,9 +101,15 @@ internal class LibraryLayoutSettings(private val store: DataStore<Preferences>, 
         store.edit { it[Columns] = columns }
     }
 
-    private fun Preferences.fileTypes(): Set<BookFormat> =
-        this[FileTypes].orEmpty().mapNotNullTo(mutableSetOf(), BookFormat::fromStorage)
+    private fun Preferences.fileTypes(): Set<BookFormat> {
+        val selected = this[FileTypes]
+        if ((this[FilterVersion] == null && selected == setOf("epub", "pdf")) ||
+            (this[FilterVersion] == 2 && selected == setOf("epub", "pdf", "fb2")) ||
+            (this[FilterVersion] == 3 && selected == setOf("epub", "pdf", "fb2", "mobi"))
+        ) return BookFormat.entries.toSet()
+        return this[FileTypes].orEmpty().mapNotNullTo(mutableSetOf(), BookFormat::fromStorage)
             .ifEmpty { BookFormat.entries.toSet() }
+    }
 
     private companion object {
         val ViewMode = stringPreferencesKey("library_view_mode")
@@ -110,6 +117,7 @@ internal class LibraryLayoutSettings(private val store: DataStore<Preferences>, 
         val DisplayName = stringPreferencesKey("library_book_display_name")
         val SortBy = stringPreferencesKey("library_sort_by")
         val SortOrder = stringPreferencesKey("library_sort_order")
+        val FilterVersion = intPreferencesKey("library_file_filter_version")
         val FileTypes = stringSetPreferencesKey("library_file_types")
     }
 }

@@ -92,7 +92,7 @@ internal fun inspectStorageEntry(file: File): StorageEntry? = try {
 
 private fun File.isWithin(directory: File): Boolean = path.startsWith(directory.path + File.separator)
 
-private fun File.isStoredBookName() = Sha256Pattern.matches(nameWithoutExtension) && BookFormat.fromStorage(extension) != null
+private fun File.isStoredBookName() = Sha256Pattern.matches(nameWithoutExtension) && isBookExtension(extension)
 private fun File.isStoredCoverName() = Sha256Pattern.matches(nameWithoutExtension) && extension == "jpg"
 private val importScratchName = Regex("(?:book|cover)-[0-9]+\\.part")
 
@@ -142,13 +142,22 @@ internal fun scanLibraryStorage(
     var libraryBytes = 0L
     for (book in catalog.books) {
         val asset = assets[book.assetSha256]
-        val format = asset?.let { BookFormat.fromStorage(it.format) }
+        val format = asset?.readingFormat
         val label = sourceFilename(book.sourceName) ?: book.title.takeUnless(String::isBlank) ?: book.bookId
         if (asset == null || format == null || !Sha256Pattern.matches(book.assetSha256)) {
             if (checkIntegrity) issues += IntegrityIssue(IntegrityIssueKind.Unexpected, label)
             continue
         }
         val file = File(paths.books, "${book.assetSha256}.${format.extension}")
+        if (asset.sourceSha256 != null && Sha256Pattern.matches(asset.sourceSha256)) {
+            val original = File(paths.books, "${asset.sourceSha256}.${asset.sourceExtension}")
+            expected += original
+            val source = owned[original]
+            if (source?.type == StorageNodeType.File) libraryBytes += source.bytes
+            if (checkIntegrity && source?.bytes != asset.sourceBytes) {
+                issues += IntegrityIssue(if (source == null) IntegrityIssueKind.Missing else IntegrityIssueKind.Mismatched, label)
+            }
+        }
         expected += file
         val entry = owned[file]
         if (entry?.type != StorageNodeType.File) {
