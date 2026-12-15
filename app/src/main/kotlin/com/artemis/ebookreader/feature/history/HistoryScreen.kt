@@ -52,6 +52,7 @@ import com.artemis.ebookreader.data.library.displayName
 import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.library.ShelfBook
 import com.artemis.ebookreader.data.library.ExternalPdfReading
+import com.artemis.ebookreader.data.library.sourceLabel
 import com.artemis.ebookreader.data.library.isPdf
 import com.artemis.ebookreader.data.library.pdfPageProgress
 import com.artemis.ebookreader.feature.library.LibraryViewModel
@@ -125,7 +126,13 @@ internal fun HistoryScreen(
                                     name = book.book.displayName(nameMode) ?: stringResource(R.string.untitled_book),
                                     cover = library.cover(book.book.assetSha256),
                                     available = book.available,
-                                    section = if (book.isPdf) book.pdfPageProgress()?.label() else book.section,
+                                    section = when {
+                                        book.isPdf -> book.pdfPageProgress()?.label()
+                                        book.sourceLabel != null -> listOfNotNull(
+                                            book.sourceLabel, book.section,
+                                        ).joinToString(" · ")
+                                        else -> book.section
+                                    },
                                     progression = book.progression.takeUnless { book.isPdf },
                                     lastReadAt = item.lastReadAt,
                                     onOpen = { onOpen(book.book.bookId) },

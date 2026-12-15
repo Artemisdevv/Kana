@@ -32,7 +32,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.artemis.ebookreader.R
+import com.artemis.ebookreader.data.library.sourceLabel
 import com.artemis.ebookreader.data.library.BookFormat
+import com.artemis.ebookreader.data.library.mimeFor
 import com.artemis.ebookreader.data.library.RenameResult
 import com.artemis.ebookreader.data.library.ShelfBook
 import com.artemis.ebookreader.data.storage.filenameStem
@@ -45,6 +47,7 @@ internal enum class LibraryBookAction(@param:StringRes val label: Int, @param:Dr
     Select(R.string.library_select_book, R.drawable.ic_select_all),
     Rename(R.string.library_rename, R.drawable.ic_book_rename),
     Details(R.string.library_book_details, R.drawable.ic_settings_info),
+    Share(R.string.library_share_original, R.drawable.ic_book_export),
     Export(R.string.library_export, R.drawable.ic_book_export),
     Reset(R.string.library_reset_progress, R.drawable.ic_history),
     Delete(R.string.library_delete_button, R.drawable.ic_remove_history),
@@ -52,10 +55,10 @@ internal enum class LibraryBookAction(@param:StringRes val label: Int, @param:Dr
 
 internal fun ShelfBook.createExportDocument(fallbackName: String): Intent? {
     val type = BookFormat.fromStorage(format) ?: return null
-    val name = suggestedExportName(book.sourceName, book.title, type.extension, fallbackName)
+    val name = suggestedExportName(book.sourceName, book.title, format, fallbackName)
     return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
         addCategory(Intent.CATEGORY_OPENABLE)
-        this.type = type.mimeType
+        this.type = type.mimeFor(format)
         putExtra(Intent.EXTRA_TITLE, name)
     }
 }
@@ -73,6 +76,7 @@ internal fun BookActionAnchor(
         content { if (!selectionMode) expanded = true }
         DropdownMenu(expanded = expanded && !selectionMode, onDismissRequest = { expanded = false }) {
             for (action in LibraryBookAction.entries) {
+                if (action == LibraryBookAction.Share && (!book.available || book.sourceLabel == null)) continue
                 if (action == LibraryBookAction.Delete) HorizontalDivider()
                 val destructive = action == LibraryBookAction.Delete
                 val tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
@@ -128,15 +132,15 @@ internal fun LibraryBookDialog(
                 },
             )
         }
-        LibraryBookAction.Select, LibraryBookAction.Details, LibraryBookAction.Export -> Unit
+        LibraryBookAction.Select, LibraryBookAction.Details, LibraryBookAction.Export, LibraryBookAction.Share -> Unit
     }
 }
 
 @Composable
 private fun RenameBookDialog(book: ShelfBook, library: LibraryViewModel, onDismiss: () -> Unit) {
-    val format = BookFormat.fromStorage(book.format) ?: return
+    if (BookFormat.fromStorage(book.format) == null) return
     var name by rememberSaveable(book.book.bookId) {
-        mutableStateOf(filenameStem(book.book.sourceName, format.extension).orEmpty())
+        mutableStateOf(filenameStem(book.book.sourceName, book.format).orEmpty())
     }
     var error by rememberSaveable(book.book.bookId) { mutableStateOf<Int?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -158,7 +162,7 @@ private fun RenameBookDialog(book: ShelfBook, library: LibraryViewModel, onDismi
                         isError = error != null,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     )
-                    Text(".${format.extension}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(".${book.format}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }

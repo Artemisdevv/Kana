@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.ShelfBook
+import com.artemis.ebookreader.data.library.sourceLabel
 import com.artemis.ebookreader.data.library.isPdf
 import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.LibraryViewMode
@@ -212,7 +213,10 @@ internal fun LibraryScreen(
                                                         BookSelectionMark(selected, Modifier.align(Alignment.TopEnd))
                                                     }
                                                 }
-                                                if (entry.isPdf) {
+                                                val label = entry.sourceLabel
+                                                if (label != null) {
+                                                    Text(label, style = MaterialTheme.typography.labelSmall)
+                                                } else if (entry.isPdf) {
                                                     Text(entry.pdfLibraryLabel(), style = MaterialTheme.typography.labelSmall)
                                                 }
                                             }

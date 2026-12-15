@@ -328,10 +328,16 @@ internal class LibraryViewModel(
         }
     }
 
+    private var importJob: kotlinx.coroutines.Job? = null
+
+    fun cancelImport() { importJob?.cancel() }
+
+    suspend fun shareOriginal(id: String) = repository.shareOriginal(id)
+
     fun importBook(uri: Uri) {
         if (_importing.value) return
         _importing.value = true
-        viewModelScope.launch {
+        importJob = viewModelScope.launch {
             try {
                 _message.value = when (repository.importBook(uri)) {
                     ImportResult.Added -> R.string.book_imported
@@ -352,7 +358,7 @@ internal class LibraryViewModel(
     fun importBooks(uris: List<Uri>) {
         if (_importing.value) return
         _importing.value = true
-        viewModelScope.launch {
+        importJob = viewModelScope.launch {
             try {
                 val summary = repository.importBooks(uris)
                 _importSummary.value = summary

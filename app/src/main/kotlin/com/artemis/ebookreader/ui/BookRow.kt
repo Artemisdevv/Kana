@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.ShelfBook
+import com.artemis.ebookreader.data.library.sourceLabel
 import com.artemis.ebookreader.data.library.isPdf
 import com.artemis.ebookreader.publication.BookProblem
 import java.io.File
@@ -82,6 +83,7 @@ internal fun BookRow(
             )
             Details(author.ifBlank { stringResource(R.string.unknown_author) })
             if (book.isPdf) Details(book.pdfLibraryLabel())
+            book.sourceLabel?.let { Details(it) }
             if (!book.available) Details(stringResource(R.string.file_missing_label))
         }
         if (selected != null && book.available) BookSelectionMark(selected)
@@ -186,6 +188,8 @@ private fun Details(text: String) {
 
 @StringRes
 internal fun bookProblemMessage(problem: BookProblem): Int = when (problem) {
+    BookProblem.UnsupportedMobi -> R.string.mobi_unsupported
+    BookProblem.Parser -> R.string.mobi_parser_failed
     BookProblem.Unsupported -> R.string.book_unsupported
     BookProblem.Corrupt -> R.string.book_corrupt
     BookProblem.Protected -> R.string.book_protected

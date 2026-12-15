@@ -70,7 +70,7 @@ internal fun BookDetailsScreen(
     val book = shelf.book
     val name = book.displayName(nameMode) ?: stringResource(R.string.untitled_book)
     val filename = currentFilename(book.sourceName, shelf.format)
-    val format = shelf.format.uppercase(Locale.ROOT)
+    val format = shelf.format.substringBefore('.').uppercase(Locale.ROOT)
     val locale = LocalConfiguration.current.locales[0]
     val language = remember(book.language, locale) {
         book.language?.takeUnless { it.isBlank() || it.equals("und", ignoreCase = true) }?.let { tag ->

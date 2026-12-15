@@ -53,6 +53,7 @@ import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.lastReadLabel
 import com.artemis.ebookreader.ui.readingPercentage
 import com.artemis.ebookreader.ui.label
+import com.artemis.ebookreader.data.library.sourceLabel
 import com.artemis.ebookreader.data.library.isPdf
 import com.artemis.ebookreader.data.library.pdfPageProgress
 import com.artemis.ebookreader.ui.transitionInput
@@ -189,7 +190,8 @@ private fun BookDetails(book: ShelfBook, nameMode: BookDisplayName, featured: Bo
     val style = if (featured) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall
     val color = MaterialTheme.colorScheme.onSurfaceVariant
     Text(
-        book.book.authorLine.ifBlank { stringResource(R.string.unknown_author) },
+        book.book.authorLine.ifBlank { stringResource(R.string.unknown_author) } +
+            book.sourceLabel?.let { " · $it" }.orEmpty(),
         style = style,
         color = color,
         maxLines = if (featured) 2 else 1,

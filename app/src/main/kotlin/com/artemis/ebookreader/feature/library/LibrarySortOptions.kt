@@ -140,6 +140,9 @@ internal fun LibrarySortOptions(library: LibraryViewModel) {
 
 private val LibraryFileTypeOptions = listOf(
     BookFormat.Epub to R.string.library_file_type_epub,
+    BookFormat.Fb2 to R.string.library_file_type_fb2,
+    BookFormat.Mobi to R.string.library_file_type_mobi,
+    BookFormat.Azw3 to R.string.library_file_type_azw3,
     BookFormat.Pdf to R.string.library_file_type_pdf,
 )
 
