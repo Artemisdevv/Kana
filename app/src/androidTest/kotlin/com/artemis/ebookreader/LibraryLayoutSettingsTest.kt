@@ -40,14 +40,17 @@ import org.junit.Test
 
 class LibraryLayoutSettingsTest {
     @Test
-    fun fileTypesDefaultToBothAndPersistWithoutAllowingAnEmptySelection() = runBlocking {
+    fun fileTypesDefaultToAllAndPersistWithoutAllowingAnEmptySelection() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File(context.cacheDir, "${UUID.randomUUID()}.preferences_pb")
         val epub = BookFormat.Epub
         val pdf = BookFormat.Pdf
         try {
             withSettings(file) { settings ->
-                assertEquals(setOf(epub, pdf), settings.organization.first { it != null }?.fileTypes)
+                assertEquals(BookFormat.entries.toSet(), settings.organization.first { it != null }?.fileTypes)
+                settings.setFileTypeIncluded(BookFormat.Mobi, false)
+                settings.setFileTypeIncluded(BookFormat.Azw3, false)
+                settings.setFileTypeIncluded(BookFormat.Fb2, false)
                 settings.setSortOrder(LibrarySortOrder.Descending)
                 settings.setFileTypeIncluded(epub, false)
                 settings.setFileTypeIncluded(pdf, false)

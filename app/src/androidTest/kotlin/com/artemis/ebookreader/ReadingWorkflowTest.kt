@@ -452,10 +452,16 @@ class ReadingWorkflowTest {
     @Test
     fun paginatedNavigatorTurnsForwardBackwardAndViaTocForBothChapterStructures() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        for (sharedSpine in listOf(false, true)) {
-            val title = if (sharedSpine) "Shared spine" else "Separate spine"
-            val source = epub(title, sharedSpine)
-            assertEquals(ImportResult.Added, library.importBook("$title.epub") { source.inputStream() })
+        for (title in listOf("Separate spine", "Shared spine", "FB2 novel", "MOBI novel")) {
+            val sharedSpine = title == "Shared spine"
+            val fb2 = title == "FB2 novel"
+            val mobi = title == "MOBI novel"
+            val (source, filename) = when {
+                fb2 -> novelFb2(title).toByteArray() to "$title.fb2"
+                mobi -> mobiNovel(title) to "$title.mobi"
+                else -> epub(title, sharedSpine) to "$title.epub"
+            }
+            assertEquals(ImportResult.Added, library.importBook(filename) { source.inputStream() })
             val book = library.library.first().single { it.book.title == title }.book
             val activity = instrumentation.startActivitySync(
                 Intent(context, ReaderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -497,12 +503,37 @@ class ReadingWorkflowTest {
                             awaitChapterPage(navigator, "First chapter")
                             assertTrue(navigator.go(publication.tableOfContents[1]))
                             awaitChapterPage(navigator, "Second chapter")
+                            if (fb2 || mobi) {
+                                navigator.submitPreferences(EpubPreferences(
+                                    scroll = false, publisherStyles = false, fontSize = 1.3,
+                                    fontFamily = org.readium.r2.navigator.preferences.FontFamily("serif"),
+                                    theme = org.readium.r2.navigator.preferences.Theme.DARK,
+                                ))
+                                val select = """
+                                    (function() {
+                                        const p = document.querySelector('p');
+                                        if (!p || !p.textContent.includes('tide')) return '';
+                                        const range = document.createRange();
+                                        range.selectNodeContents(p);
+                                        const selection = window.getSelection();
+                                        selection.removeAllRanges();
+                                        selection.addRange(range);
+                                        return selection.toString();
+                                    })()
+                                """.trimIndent()
+                                withTimeout(10000) {
+                                    while (navigator.evaluateJavascript(select) != JSONObject.quote("It returned with the tide.")) delay(100)
+                                }
+                                awaitChapterPage(navigator, "Second chapter")
+                            }
                         } finally {
                             activity.supportFragmentManager.commitNow(allowStateLoss = true) { remove(navigator) }
                         }
                     }
                 }
-                assertArrayEquals(source, File(files, "books/${book.assetSha256}.epub").readBytes())
+                val exported = ByteArrayOutputStream()
+                library.writeBookCopy(book.bookId) { exported }
+                assertArrayEquals(source, exported.toByteArray())
             } finally {
                 instrumentation.runOnMainSync { activity.finish() }
             }
