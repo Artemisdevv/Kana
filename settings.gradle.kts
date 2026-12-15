@@ -15,6 +15,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "EBookReader"
-include(":app")
+include(":app", ":book-formats")
 include(":reader-pdf")
 

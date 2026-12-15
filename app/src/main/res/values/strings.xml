@@ -21,11 +21,11 @@
     <string name="settings_licenses">Open-source licenses</string>
     <string name="settings_appearance_summary">Themes, colors and display mode</string>
     <string name="settings_reading_summary">Typography, layout and reader behavior</string>
-    <string name="reader_font_family_summary">Choose a typeface for EPUB text.</string>
+    <string name="reader_font_family_summary">Choose a typeface for EPUB, FB2, MOBI and AZW3 text.</string>
     <string name="settings_library_summary">Display names, sorting and layout</string>
     <string name="settings_storage_summary">Manage books and cached data</string>
     <string name="settings_about_summary">App information, links and licenses</string>
-    <string name="settings_about_description">Free and open-source EPUB reader for Android.</string>
+    <string name="settings_about_description">Free and open-source ebook reader for Android.</string>
     <string name="settings_links_group">Links</string>
     <string name="settings_gpl">GNU General Public License v3.0</string>
     <string name="settings_copyright">Copyright © 2026 Artemisdevv.</string>
@@ -51,7 +51,7 @@
     <string name="settings_library_sort">Sort order</string>
     <string name="settings_feature_unavailable">Unavailable</string>
     <string name="settings_app_information">Application information</string>
-    <string name="settings_app_description">Read EPUBs stored on your device and keep your reading progress, bookmarks, highlights, and notes.</string>
+    <string name="settings_app_description">Read books stored on your device and keep your reading progress, bookmarks, highlights, and notes.</string>
     <string name="settings_brand_version">Version %1$s</string>
     <string name="settings_coming_soon">Coming soon</string>
     <string name="settings_updates">Check for updates</string>
@@ -97,6 +97,13 @@
     <string name="library_sort_ascending">Ascending</string>
     <string name="library_sort_descending">Descending</string>
     <string name="library_file_type">File type</string>
+    <string name="library_file_type_mobi">MOBI</string>
+    <string name="library_file_type_azw3">AZW3</string>
+    <string name="mobi_unsupported">This Kindle format is unsupported. Choose a legacy MOBI or EPUB edition.</string>
+    <string name="mobi_parser_failed">Kana could not finish opening this MOBI. Try another copy or an EPUB edition.</string>
+    <string name="library_file_type_fb2">FB2</string>
+    <string name="library_share_original">Share original</string>
+    <string name="cancel_import">Cancel import</string>
     <string name="library_file_type_epub">EPUB</string>
     <string name="library_file_type_pdf">PDF</string>
     <string name="library_file_type_save_error">Could not save Library file types.</string>
@@ -117,7 +124,7 @@
     <string name="history_empty_title">No reading history yet</string>
     <string name="history_empty_body">Books you open will appear here, with the most recent first.</string>
     <string name="reading_preferences">Reading preferences</string>
-    <string name="settings_epub_preferences">EPUB preferences</string>
+    <string name="settings_epub_preferences">EPUB, FB2, MOBI and AZW3 preferences</string>
     <string name="settings_pdf_preferences">PDF preferences</string>
     <string name="settings_pdf_summary">Reading mode, zoom and reader behavior</string>
     <string name="settings_pdf_fullscreen">Fullscreen reading</string>
@@ -208,7 +215,7 @@
     <string name="book_imported">Book added to Library</string>
     <string name="book_duplicate">This book is already in your Library</string>
     <string name="book_relinked">Book file restored</string>
-    <string name="book_unsupported">Choose an EPUB or PDF file.</string>
+    <string name="book_unsupported">Choose an EPUB, FB2, FB2.ZIP, MOBI, AZW3 or PDF file.</string>
     <string name="book_pdf_corrupt">This PDF could not be read. Try importing another copy.</string>
     <string name="book_pdf_password">This PDF requires a password. Import an unlocked copy.</string>
     <string name="library_pdf_page_count">Pages</string>
@@ -220,8 +227,8 @@
     <string name="reader_external_pdf_history">External PDF history</string>
     <string name="reader_external_pdf_history_summary">Remember PDFs opened from other apps in your reading history.</string>
     <string name="history_external_pdf_unavailable">Open this PDF again from its source to restore access.</string>
-    <string name="book_corrupt">This EPUB could not be read. Try importing another copy.</string>
-    <string name="book_protected">This EPUB uses unsupported copy protection.</string>
+    <string name="book_corrupt">This book could not be read. Try importing another copy.</string>
+    <string name="book_protected">This book is copy-protected. Choose a DRM-free edition.</string>
     <string name="book_too_large">This book exceeds the supported size limit.</string>
     <string name="book_unreadable">Could not access this book. Check the file and available device storage.</string>
     <string name="books_import_summary">%1$d imported, %2$d duplicates skipped, %3$d failed</string>

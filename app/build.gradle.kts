@@ -48,6 +48,7 @@ android {
     }
 
     sourceSets.getByName("androidTest").assets.srcDir("schemas")
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("build/mobi-fixtures"))
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
@@ -116,6 +117,7 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.serialization.json)
+    implementation(project(":book-formats"))
     implementation(libs.readium.shared)
     implementation(libs.readium.streamer)
     implementation(libs.readium.navigator)
