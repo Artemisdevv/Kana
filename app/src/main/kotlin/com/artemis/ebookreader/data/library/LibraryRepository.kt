@@ -1,6 +1,11 @@
 package com.artemis.ebookreader.data.library
 
 import android.content.Context
+import com.artemis.ebookreader.formats.BookFormats
+import com.artemis.ebookreader.formats.BookConverter
+import com.artemis.ebookreader.formats.ConversionFailure
+import com.artemis.ebookreader.formats.ConversionProblem
+import com.artemis.ebookreader.data.storage.CopiedBook
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -126,6 +131,7 @@ internal class LibraryRepository(
     private val staging = File(root, "book-staging")
     private val trash = File(root, "book-trash")
     private val fileGate = Mutex()
+    private val conversionGate = Mutex()
     private val activeImports = mutableSetOf<File>()
     private val readingGate = Mutex()
     private val readingGenerations = mutableMapOf<String, Long>()
@@ -280,17 +286,21 @@ internal class LibraryRepository(
         fileGate.withLock {
             if (recovered && !checkTrash) return@withLock
             val assets = dao.files().associateBy(ImportedFile::sha256)
-            checkTrash = recoverTrash(assets.keys)
+            checkTrash = recoverTrash(assets.keys + assets.values.mapNotNull { it.sourceSha256 })
             if (recovered) return@withLock
             // Keep unreferenced imports and covers available for inspection or recovery. Only
-            // explicit staged deletions above and confirmed scratch cleanup remove stored files.
+            // interrupted transactions with explicit markers may discard uncommitted assets.
             val safeBooksDirectory = inspectStorageEntry(books)?.type == StorageNodeType.Directory
+            if (safeBooksDirectory && inspectStorageEntry(staging)?.type == StorageNodeType.Directory) {
+                recoverConversions(assets)
+            }
             for (asset in assets.values) {
-                val format = BookFormat.fromStorage(asset.format) ?: continue
+                if (BookFormat.fromStorage(asset.format) == null) continue
                 val entry = if (safeBooksDirectory && Sha256Pattern.matches(asset.sha256)) {
-                    inspectStorageEntry(bookFile(asset.sha256, format))
+                    inspectStorageEntry(bookFile(asset))
                 } else null
-                if (asset.state == Present && (entry?.type != StorageNodeType.File || entry.bytes != asset.byteLength)) {
+                if (asset.state == Present && (entry?.type != StorageNodeType.File || entry.bytes != asset.byteLength ||
+                        (asset.sourceSha256 != null && !hasPayload(originalFile(asset), asset.sourceBytes ?: -1)))) {
                     dao.setAvailability(asset.sha256, Missing)
                 }
             }
@@ -302,12 +312,12 @@ internal class LibraryRepository(
         fileGate.withLock {
             val book = dao.book(bookId) ?: return@withLock RenameResult.Missing
             val asset = dao.file(book.assetSha256) ?: return@withLock RenameResult.Missing
-            val format = BookFormat.fromStorage(asset.format) ?: return@withLock RenameResult.Missing
-            val filename = validatedBookFilename(name, format.extension) ?: return@withLock RenameResult.InvalidName
+            if (BookFormat.fromStorage(asset.format) == null) return@withLock RenameResult.Missing
+            val filename = validatedBookFilename(name, asset.format) ?: return@withLock RenameResult.InvalidName
             if (book.sourceName == filename) return@withLock RenameResult.Renamed
             val key = filenameCollisionKey(filename)
             if (dao.otherFilenames(bookId, asset.format).any {
-                    currentFilename(it, format.extension)?.let(::filenameCollisionKey) == key
+                    currentFilename(it, asset.format)?.let(::filenameCollisionKey) == key
                 }) return@withLock RenameResult.Conflict
             if (dao.renameFile(bookId, filename) == 1) RenameResult.Renamed else RenameResult.Missing
         }
@@ -347,8 +357,8 @@ internal class LibraryRepository(
         val asset = dao.file(book.assetSha256) ?: throw BookFailure(BookProblem.Missing)
         if (asset.state != Present) throw BookFailure(BookProblem.Missing)
         val format = BookFormat.fromStorage(asset.format) ?: throw BookFailure(BookProblem.Unsupported)
-        val name = suggestedExportName(book.sourceName, book.title, format.extension, fallback)
-        val destination = directory.create(name, format)
+        val name = suggestedExportName(book.sourceName, book.title, asset.format, fallback)
+        val destination = directory.create(name, format, asset.format)
         exportBook(bookId, destination.uri, checkCancellation)
         destination.name != name
     }
@@ -360,15 +370,16 @@ internal class LibraryRepository(
             checkCancellation()
             val book = dao.book(bookId) ?: throw BookFailure(BookProblem.Missing)
             val asset = dao.file(book.assetSha256) ?: throw BookFailure(BookProblem.Missing)
-            val source = bookFile(asset)
-            if (asset.state != Present || !hasPayload(source, asset.byteLength)) throw BookFailure(BookProblem.Missing)
+            val source = originalFile(asset)
+            val length = asset.sourceBytes ?: asset.byteLength
+            if (asset.state != Present || !hasPayload(source, length)) throw BookFailure(BookProblem.Missing)
             source.inputStream().use { input ->
                 destination().use { output ->
-                    val copy = copyAndHash(input, output, limit = asset.byteLength) {
+                    val copy = copyAndHash(input, output, limit = length) {
                         coroutineContext.ensureActive()
                         checkCancellation()
                     }
-                    if (copy.size != asset.byteLength || copy.sha256 != asset.sha256) {
+                    if (copy.size != length || copy.sha256 != (asset.sourceSha256 ?: asset.sha256)) {
                         throw BookFailure(BookProblem.Corrupt)
                     }
                 }
@@ -383,7 +394,7 @@ internal class LibraryRepository(
                 val book = dao.book(bookId) ?: return@deletion null
                 val asset = dao.file(book.assetSha256) ?: throw BookFailure(BookProblem.Missing)
                 withContext(NonCancellable) {
-                    val paths = listOf(bookFile(asset), cover(asset.sha256))
+                    val paths = listOf(bookFile(asset), originalFile(asset), cover(asset.sha256)).distinct()
                     val moved = mutableListOf<Pair<File, File>>()
                     try {
                         for (source in paths) {
@@ -427,7 +438,7 @@ internal class LibraryRepository(
         for (staged in listStorageChildren(trash)) {
             if (inspectStorageEntry(staged)?.type != StorageNodeType.File || !Sha256Pattern.matches(staged.nameWithoutExtension)) continue
             val directory = when {
-                BookFormat.fromStorage(staged.extension) != null -> books
+                isBookExtension(staged.extension) -> books
                 staged.extension == "jpg" -> covers
                 else -> continue
             }
@@ -515,6 +526,13 @@ internal class LibraryRepository(
                             .also { output.fd.sync() }
                     }
                 }
+                if (!requirePdf) {
+                    val check = { coroutineContext.ensureActive() }
+                    val converter = BookFormats.identify(context, temporary, check)
+                    if (converter != null) return@withContext conversionGate.withLock {
+                        importConverted(temporary, copied, sourceName, converter, check)
+                    }
+                }
                 fileGate.withLock {
                     val format = if (requirePdf || temporary.hasPdfHeader() ||
                         (pdfHint || sourceName?.endsWith(".pdf", ignoreCase = true) == true) && !temporary.hasZipHeader()
@@ -530,6 +548,7 @@ internal class LibraryRepository(
                     ) return@withLock ImportedBookResult(ImportResult.Duplicate, existing)
 
                     val book = when (format) {
+                        BookFormat.Fb2, BookFormat.Mobi, BookFormat.Azw3 -> throw BookFailure(BookProblem.Unsupported)
                         BookFormat.Epub -> engine.open(temporary, sourceName).use { publication ->
                             val metadata = publication.metadata
                             saveCover(copied.sha256) { engine.thumbnail(publication) }
@@ -590,6 +609,15 @@ internal class LibraryRepository(
                         }
                     }
                 }
+            } catch (failure: ConversionFailure) {
+                throw BookFailure(when (failure.problem) {
+                    ConversionProblem.Limit -> BookProblem.TooLarge
+                    ConversionProblem.Unsupported -> BookProblem.Unsupported
+                    ConversionProblem.Protected -> BookProblem.Protected
+                    ConversionProblem.UnsupportedMobi -> BookProblem.UnsupportedMobi
+                    ConversionProblem.Parser -> BookProblem.Parser
+                    else -> BookProblem.Corrupt
+                })
             } catch (_: BookTooLarge) {
                 throw BookFailure(BookProblem.TooLarge)
             } finally {
@@ -601,6 +629,130 @@ internal class LibraryRepository(
                 }
             }
         }
+
+    private suspend fun importConverted(
+        source: File, copied: CopiedBook, name: String?, converter: BookConverter, check: () -> Unit,
+    ): ImportedBookResult {
+        fun matches(file: File, size: Long, digest: String) =
+            hasPayload(file, size) && file.inputStream().use { copyAndHash(it, checkCancellation = check).sha256 == digest }
+
+        val output = fileGate.withLock {
+            val prior = dao.convertedFile(copied.sha256)
+            if (prior != null) {
+                val book = dao.bookByDigest(prior.sha256) ?: throw BookFailure(BookProblem.Missing)
+                if (matches(bookFile(prior), prior.byteLength, prior.sha256)) {
+                    val original = originalFile(prior)
+                    val intact = matches(original, copied.size, copied.sha256)
+                    if (intact && prior.state == Present) return ImportedBookResult(ImportResult.Duplicate, book)
+                    if (!intact) promote(source, original)
+                    dao.setAvailability(prior.sha256, Present)
+                    return ImportedBookResult(ImportResult.Relinked, book)
+                }
+                if (prior.converterVersion != converter.version) throw BookFailure(BookProblem.Missing)
+            }
+            File.createTempFile("book-", ".part", staging).also { activeImports.add(it) }
+        }
+        try {
+            converter.convert(output, copied.sha256, check)
+            java.io.FileOutputStream(output, true).use { it.fd.sync() }
+            val reading = output.inputStream().use { copyAndHash(it, checkCancellation = check) }
+            val asset = ImportedFile(reading.sha256, converter.extension, reading.size, Present,
+                copied.sha256, copied.size, converter.version)
+            return engine.open(output, "book.epub").use { publication ->
+                val metadata = publication.metadata
+                val book = Book(
+                    bookId = UUID.randomUUID().toString(),
+                    assetSha256 = reading.sha256,
+                    title = metadata.title.orEmpty(),
+                    authorsJson = JSONArray(metadata.authors.map { it.name.trim() }.filter(String::isNotEmpty)).toString(),
+                    language = metadata.languages.firstOrNull(),
+                    publisher = metadata.publishers.firstOrNull()?.name,
+                    identifier = metadata.identifier?.takeUnless { it == "urn:sha256:${copied.sha256}" },
+                    sourceName = name,
+                    importedAt = System.currentTimeMillis(),
+                    originalFilename = name,
+                )
+                fileGate.withLock {
+                    val prior = dao.convertedFile(copied.sha256)
+                    if (prior != null && prior.sha256 != reading.sha256) throw BookFailure(BookProblem.Corrupt)
+                    val existing = dao.bookByDigest(reading.sha256)
+                    if ((existing == null) != (prior == null)) throw BookFailure(BookProblem.Unsupported)
+                    check()
+                    withContext(NonCancellable) {
+                        commitConversion(asset, existing ?: book, source, output, existing == null)
+                        saveCover(reading.sha256) { engine.thumbnail(publication) }
+                        ImportedBookResult(if (existing == null) ImportResult.Added else ImportResult.Relinked, existing ?: book)
+                    }
+                }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                fileGate.withLock {
+                    activeImports.remove(output)
+                    output.delete()
+                }
+            }
+        }
+    }
+
+    // A marker only covers new paths. On process death Room determines which
+    // side of the commit survived. Never discard a pre-existing reading asset.
+    private suspend fun commitConversion(asset: ImportedFile, book: Book, source: File, output: File, fresh: Boolean) {
+        if (!books.isDirectory && !books.mkdirs()) throw IOException("Book directory unavailable")
+        val original = originalFile(asset)
+        val reading = bookFile(asset)
+        val marker = File(staging, "pending-${asset.sha256}-${original.name}")
+        if (fresh && (original.exists() || reading.exists() || !marker.createNewFile())) {
+            throw IOException("Import destination occupied")
+        }
+        try {
+            promote(source, original)
+            promote(output, reading)
+            if (fresh) dao.addToLibrary(asset, book) else dao.setAvailability(asset.sha256, Present)
+        } catch (error: Exception) {
+            if (fresh && !listOf(original, reading).anyFileRemains()) marker.delete()
+            throw error
+        }
+        if (fresh) marker.delete()
+    }
+
+    private fun recoverConversions(assets: Map<String, ImportedFile>) {
+        val originals = assets.values.mapNotNullTo(mutableSetOf()) { it.sourceSha256 }
+        val pending = Regex("""pending-([0-9a-f]{64})-([0-9a-f]{64})\.([a-z0-9]+)""")
+        for (marker in listStorageChildren(staging)) {
+            val (reading, source, extension) = pending.matchEntire(marker.name)?.destructured ?: continue
+            if (!isBookExtension(extension)) continue
+            val abandoned = buildList {
+                if (reading !in assets) add(bookFile(reading, BookFormat.Epub))
+                if (source !in originals) add(File(books, "$source.$extension"))
+            }
+            if (!abandoned.anyFileRemains()) marker.delete()
+        }
+    }
+
+    suspend fun shareOriginal(bookId: String): android.content.Intent = withContext(Dispatchers.IO) {
+        fileGate.withLock {
+            val book = dao.book(bookId) ?: throw BookFailure(BookProblem.Missing)
+            val asset = dao.file(book.assetSha256) ?: throw BookFailure(BookProblem.Missing)
+            val format = BookFormat.fromStorage(asset.format) ?: throw BookFailure(BookProblem.Unsupported)
+            val original = originalFile(asset)
+            if (asset.sourceSha256 == null || !hasPayload(original, asset.sourceBytes ?: -1)) {
+                throw BookFailure(BookProblem.Missing)
+            }
+            val hash = original.inputStream().use { input ->
+                copyAndHash(input, checkCancellation = { coroutineContext.ensureActive() }).sha256
+            }
+            if (hash != asset.sourceSha256) throw BookFailure(BookProblem.Corrupt)
+            val name = suggestedExportName(book.sourceName, book.title, asset.format, "Book")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.pdf-share", original, name)
+            android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = format.mimeFor(asset.format)
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newRawUri(name, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+    }
 
     suspend fun formatOf(bookId: String): BookFormat? =
         dao.book(bookId)?.let { dao.file(it.assetSha256)?.format }?.let(BookFormat::fromStorage)
@@ -650,7 +802,7 @@ internal class LibraryRepository(
                 fileGate.withLock {
                     val book = dao.book(bookId) ?: throw BookFailure(BookProblem.Missing)
                     val asset = dao.file(book.assetSha256) ?: throw BookFailure(BookProblem.Missing)
-                    if (asset.format != BookFormat.Epub.extension) throw BookFailure(BookProblem.Unsupported)
+                    if (asset.readingFormat != BookFormat.Epub) throw BookFailure(BookProblem.Unsupported)
                     val file = bookFile(asset)
                     val (state, generation) = readingGate.withLock {
                         val saved = dao.readingState(bookId)
@@ -685,7 +837,7 @@ internal class LibraryRepository(
             return withContext(Dispatchers.IO) {
                 fileGate.withLock {
                     val asset = dao.file(digest) ?: throw BookFailure(BookProblem.Missing)
-                    if (asset.format != BookFormat.Epub.extension) throw BookFailure(BookProblem.Unsupported)
+                    if (asset.readingFormat != BookFormat.Epub) throw BookFailure(BookProblem.Unsupported)
                     val file = bookFile(asset)
                     if (asset.state == Missing || !hasPayload(file, asset.byteLength)) {
                         throw BookFailure(BookProblem.Missing)
@@ -726,7 +878,12 @@ internal class LibraryRepository(
     }
 
     private fun bookFile(asset: ImportedFile) =
-        bookFile(asset.sha256, BookFormat.fromStorage(asset.format) ?: throw BookFailure(BookProblem.Unsupported))
+        bookFile(asset.sha256, asset.readingFormat ?: throw BookFailure(BookProblem.Unsupported))
+
+    private fun originalFile(asset: ImportedFile): File {
+        val digest = asset.sourceSha256 ?: return bookFile(asset)
+        return File(books, "${checkedDigest(digest)}.${asset.sourceExtension}")
+    }
 
     private fun bookFile(sha256: String, format: BookFormat) = File(books, "${checkedDigest(sha256)}.${format.extension}")
 
