@@ -1,0 +1,4 @@
+{
+    global: Java_com_artemis_ebookreader_formats_MobiNative_extract;
+    local: *;
+};

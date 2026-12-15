@@ -1,0 +1,13 @@
+libmobi 0.12
+Copyright (c) 2014–2022 Bartek Fabiszewski
+https://github.com/bfabiszewski/libmobi/tree/85dcfe803fc2a21020ddcf15c3eb66b93d388add
+
+Kana uses libmobi for offline ebook extraction. The included library sources are
+licensed under the GNU Lesser General Public License, version 3 or any later
+version. They are distributed without warranty. See libmobi-LGPL-3.0.txt and
+libmobi-GPL-3.0.txt in the APK's assets/licenses directory.
+
+The APK also includes assets/licenses/kana-mobi-source.zip with the library
+sources, JNI wrapper, build scripts and rebuild instructions. You may modify
+the library, relink it with Kana, and reverse engineer the combined work to
+debug your modifications. Use your own signing key for a rebuilt APK.
