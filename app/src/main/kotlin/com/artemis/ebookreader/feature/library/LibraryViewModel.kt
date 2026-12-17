@@ -99,7 +99,7 @@ internal class LibraryViewModel(
     val bulkReport = _bulkReport.asStateFlow()
 
     fun startSelection(bookId: String) {
-        if (books.value.orEmpty().none { it.book.bookId == bookId && it.available }) return
+        if (books.value.orEmpty().none { it.book.bookId == bookId && it.originalAvailable }) return
         _selection.value = LibrarySelection(++nextSelection, setOf(bookId))
     }
 
@@ -126,7 +126,7 @@ internal class LibraryViewModel(
         val fileTypes = organization.value?.fileTypes ?: return emptyList()
         // Eligibility uses the latest Room emission in case a rename or removal is still being sorted.
         val eligible = books.value.orEmpty().mapNotNullTo(mutableSetOf()) { shelf ->
-            shelf.book.bookId.takeIf { it in requested && shelf.available && shelf.matchesLibraryFilters(term, fileTypes) }
+            shelf.book.bookId.takeIf { it in requested && shelf.originalAvailable && shelf.matchesLibraryFilters(term, fileTypes) }
         }
         return sortedBooks.value.orEmpty().mapNotNull { it.shelf.book.bookId.takeIf(eligible::contains) }
     }

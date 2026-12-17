@@ -79,6 +79,7 @@ internal fun highlightRangeKey(resource: String, before: String?, selected: Stri
 }
 
 internal fun Highlight.resolve(): SavedHighlight? = runCatching {
+    if (rangeKey.startsWith("unresolved:")) return null
     Locator.fromJSON(JSONObject(locator))?.takeIf { !it.text.highlight.isNullOrBlank() }
         ?.let { SavedHighlight(this, it) }
 }.getOrNull()

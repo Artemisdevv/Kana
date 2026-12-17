@@ -18,13 +18,14 @@ import org.junit.Test
 
 class MobiExtractionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val testAssets = InstrumentationRegistry.getInstrumentation().context.assets
     private val context = instrumentation.targetContext
 
     private fun <T> fixture(name: String, block: (File) -> T): T {
-        assumeTrue("Stage tools/mobi-fixtures samples first", name in context.assets.list("").orEmpty())
+        assumeTrue("Stage tools/mobi-fixtures samples first", name in testAssets.list("").orEmpty())
         val file = File.createTempFile("mobi", ".part", context.cacheDir)
         try {
-            context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
+            testAssets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
             return block(file)
         } finally {
             file.delete()
@@ -72,7 +73,9 @@ class MobiExtractionTest {
 
     @Test fun parserProcessDeathDuringOutputIsRecoverable() {
         // Deliberately hold the pipe full, terminate the isolated worker, then rebind.
-        fixture("frankenstein.mobi") { file ->
+        val file = File.createTempFile("death", ".mobi", context.cacheDir)
+        try {
+            file.writeBytes(NativeFixtures.legacy(16000))
             val connected = CountDownLatch(1)
             val died = CountDownLatch(1)
             lateinit var remote: IBinder
@@ -93,11 +96,22 @@ class MobiExtractionTest {
                         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
                             val parcel = Parcel.obtain()
                             try {
+                                val token = android.os.Binder()
+                                parcel.writeStrongBinder(token)
                                 parcel.writeFileDescriptor(input.fileDescriptor)
                                 parcel.writeFileDescriptor(write.fileDescriptor)
                                 remote.transact(EXTRACT, parcel, null, IBinder.FLAG_ONEWAY)
-                                parcel.setDataSize(0)
-                                remote.transact(ABORT, parcel, null, IBinder.FLAG_ONEWAY)
+                                fun abort(request: IBinder) {
+                                    val message = Parcel.obtain()
+                                    try {
+                                        message.writeStrongBinder(request)
+                                        assertTrue(remote.transact(ABORT, message, null, IBinder.FLAG_ONEWAY))
+                                    } finally { message.recycle() }
+                                }
+                                abort(android.os.Binder())
+                                assertFalse(died.await(300, TimeUnit.MILLISECONDS))
+                                assertTrue(remote.isBinderAlive)
+                                abort(token)
                                 assertTrue(died.await(10, TimeUnit.SECONDS))
                             } finally { parcel.recycle() }
                         }
@@ -105,6 +119,8 @@ class MobiExtractionTest {
                 }
             } finally { context.unbindService(connection) }
             assertEquals(0, extractMobi(context, file) {}.variant)
+        } finally {
+            file.delete()
         }
     }
 }

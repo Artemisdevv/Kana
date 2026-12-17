@@ -9,7 +9,6 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import java.io.DataOutputStream
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 internal const val EXTRACT = IBinder.FIRST_CALL_TRANSACTION
@@ -34,58 +33,82 @@ internal class MobiSink(private val output: DataOutputStream) {
 }
 
 class MobiExtractionService : Service() {
-    private val running = AtomicBoolean()
-
+    // Binder identities are capabilities. A delayed abort from a previous
+    // binding can never kill the next API 24-28 request.
     private val endpoint = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            when (code) {
-                ABORT -> {
-                    if (running.get()) Process.killProcess(Process.myPid())
-                }
-                EXTRACT -> {
-                    val input = data.readFileDescriptor() ?: return false
-                    val pipe = data.readFileDescriptor() ?: run { input.close(); return false }
-                    if (!running.compareAndSet(false, true)) {
-                        input.close()
-                        pipe.close()
-                        return false
-                    }
-                    thread(name = "MOBI extraction") {
-                        try {
-                            input.use { file ->
-                                DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(pipe).buffered()).use { output ->
-                                    output.writeInt(Process.myUid())
-                                    output.flush()
-                                    val result = MobiNative.extract(file.fd, MobiSink(output))
-                                    output.writeUTF("")
-                                    output.writeInt(result)
-                                    val peak = runCatching {
-                                        java.io.File("/proc/self/status").useLines { lines ->
-                                            lines.first { it.startsWith("VmHWM:") }.filter(Char::isDigit).toInt()
-                                        }
-                                    }.getOrDefault(0)
-                                    output.writeInt(peak)
-                                    running.set(false)
-                                }
-                            }
-                        } catch (_: IOException) {
-                            // Cancellation closes the reader, including while JNI is emitting a part.
-                        } finally {
-                            running.set(false)
-                            pipe.close()
+            if (code != ABORT && code != EXTRACT) return super.onTransact(code, data, reply, flags)
+            val token = data.readStrongBinder() ?: return false
+            if (code == ABORT) {
+                abort(token)
+                return true
+            }
+            val input = data.readFileDescriptor() ?: return false
+            var pipe: ParcelFileDescriptor? = null
+            var handedOff = false
+            try {
+                val target = data.readFileDescriptor() ?: return false
+                pipe = target
+                synchronized(gate) {
+                    if (owner != null) return false
+                    val death = IBinder.DeathRecipient { abort(token) }
+                    token.linkToDeath(death, 0)
+                    owner = token
+                    try {
+                        thread(name = "MOBI extraction") { extract(token, death, input, target) }
+                        handedOff = true
+                    } finally {
+                        if (!handedOff) {
+                            owner = null
+                            runCatching { token.unlinkToDeath(death, 0) }
                         }
                     }
                 }
-                else -> return super.onTransact(code, data, reply, flags)
+                return true
+            } finally {
+                if (!handedOff) try { input.close() } finally { pipe?.close() }
             }
-            return true
+        }
+    }
+
+    private fun extract(token: IBinder, death: IBinder.DeathRecipient, input: ParcelFileDescriptor, pipe: ParcelFileDescriptor) {
+        var stream: DataOutputStream? = null
+        try {
+            val output = DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(pipe).buffered())
+            stream = output
+            output.writeInt(Process.myUid())
+            output.flush()
+            val result = MobiNative.extract(input.fd, MobiSink(output))
+            output.writeUTF("")
+            output.writeInt(result)
+            val peak = runCatching {
+                java.io.File("/proc/self/status").useLines { lines ->
+                    lines.first { it.startsWith("VmHWM:") }.filter(Char::isDigit).toInt()
+                }
+            }.getOrDefault(0)
+            output.writeInt(peak)
+            output.flush()
+        } catch (_: IOException) {
+            // Cancellation closes the reader, including during JNI callbacks.
+        } finally {
+            runCatching { input.close() }
+            synchronized(gate) {
+                runCatching { token.unlinkToDeath(death, 0) }
+                runCatching { stream?.close() }
+                runCatching { pipe.close() }
+                if (owner === token) owner = null
+            }
         }
     }
 
     override fun onBind(intent: Intent): IBinder = endpoint
 
-    override fun onUnbind(intent: Intent): Boolean {
-        if (running.get()) Process.killProcess(Process.myPid())
-        return false
+    private companion object {
+        // libmobi allocation counters are process-global, even across Service instances.
+        val gate = Any()
+        var owner: IBinder? = null
+        fun abort(token: IBinder) = synchronized(gate) {
+            if (owner === token) Process.killProcess(Process.myPid())
+        }
     }
 }

@@ -100,6 +100,7 @@
     <string name="library_file_type_mobi">MOBI</string>
     <string name="library_file_type_azw3">AZW3</string>
     <string name="mobi_unsupported">This Kindle format is unsupported. Choose a legacy MOBI or EPUB edition.</string>
+    <string name="book_conversion_content_loss">Import stopped because Kana could not preserve important text, illustrations or equations. Try another edition.</string>
     <string name="mobi_parser_failed">Kana could not finish opening this MOBI. Try another copy or an EPUB edition.</string>
     <string name="library_file_type_fb2">FB2</string>
     <string name="library_share_original">Share original</string>
@@ -270,5 +271,8 @@
     <string name="reader_bookmarks_empty">No bookmarks yet. Use the bookmark button in the top bar to save your place.</string>
     <string name="close">Close</string>
     <string name="loading_book">Opening book</string>
+    <string name="reading_copy_missing">Reading copy unavailable. Export the original and import it again to repair.</string>
+    <string name="original_copy_missing">Original unavailable. You can keep reading. Import the original again to repair.</string>
+    <string name="reading_data_unresolved">Some positions or annotations could not be restored. Kana kept the original records.</string>
 </resources>
 

@@ -1,6 +1,11 @@
 package com.artemis.ebookreader.publication
 
 import android.content.Context
+import com.artemis.ebookreader.formats.BookFormats
+import com.artemis.ebookreader.formats.ConversionFailure
+import com.artemis.ebookreader.formats.ConversionProblem
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.File
@@ -25,7 +30,7 @@ import org.readium.r2.shared.util.use
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.epub.EpubParser
 
-internal enum class BookProblem { UnsupportedMobi, Parser, Unsupported, Corrupt, Protected, TooLarge, Unreadable, Missing, PdfCorrupt, PdfPassword }
+internal enum class BookProblem { UnsupportedMobi, Parser, Unsupported, Corrupt, Protected, TooLarge, Unreadable, Missing, PdfCorrupt, PdfPassword, ContentLoss }
 
 internal class BookFailure(val problem: BookProblem) : IOException(problem.name)
 
@@ -94,19 +99,23 @@ internal class EpubEngine(context: Context) {
         )
     }
 
-    private fun checkArchive(file: File, sourceName: String?) {
+    private suspend fun checkArchive(file: File, sourceName: String?) {
         val invalidFormat = if (sourceName?.endsWith(".epub", ignoreCase = true) == true) {
             BookProblem.Corrupt
         } else {
             BookProblem.Unsupported
         }
         try {
+            val job = currentCoroutineContext()
+            val count = BookFormats.checkArchiveDirectory(file) { job.ensureActive() }
             ZipFile(file).use { archive ->
+                if (archive.size() != count) throw BookFailure(invalidFormat)
                 if (archive.getEntry("META-INF/container.xml") == null) throw BookFailure(invalidFormat)
                 if (archive.size() > 10_000) throw BookFailure(BookProblem.TooLarge)
                 var expandedBytes = 0L
                 val entries = archive.entries()
                 while (entries.hasMoreElements()) {
+                    job.ensureActive()
                     val entry = entries.nextElement()
                     val extension = entry.name.substringAfterLast('.').lowercase()
                     val limit = if (extension in TextExtensions) MaxTextBytes else MaxEntryBytes
@@ -116,6 +125,12 @@ internal class EpubEngine(context: Context) {
                     expandedBytes += entry.size
                 }
             }
+        } catch (failure: ConversionFailure) {
+            throw BookFailure(when (failure.problem) {
+                ConversionProblem.Limit -> BookProblem.TooLarge
+                ConversionProblem.Protected -> BookProblem.Protected
+                else -> invalidFormat
+            })
         } catch (_: ZipException) {
             throw BookFailure(invalidFormat)
         }

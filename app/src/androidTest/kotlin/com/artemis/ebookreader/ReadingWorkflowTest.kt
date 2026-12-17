@@ -970,6 +970,75 @@ class ReadingWorkflowTest {
         assertEquals("3,5,", cache.read(digest, "test-layout"))
     }
 
+    @Test fun populatedV7ThroughV8AndV9() = populatedMigration(7)
+    @Test fun populatedV8ThroughV9() = populatedMigration(8)
+
+    private fun populatedMigration(version: Int) = runBlocking {
+        database.close()
+        val checkpoint = "pdf:1:2:0.0:0.5:1.0"
+        createLegacyDatabase(version) {
+            for (i in 1..4) {
+                val digest = i.toString().repeat(64)
+                val format = if (i <= 2) "epub" else "pdf"
+                execSQL("INSERT INTO imported_files (sha256,format,byteLength,state) VALUES (?,?,42,'PRESENT')",
+                    arrayOf(digest, format))
+                execSQL("INSERT INTO books VALUES (?,?,'Existing','[]','en',NULL,NULL,?,1,?,?)",
+                    arrayOf<Any?>("b$i", digest, "book$i.$format", if (i > 2) 8 else null, "book$i.$format"))
+                execSQL("INSERT INTO reading_state VALUES (?,?,100,?,'Chapter',0.5,NULL)",
+                    arrayOf<Any?>("b$i", 200 + i, if (i <= 2) "locator$i" else checkpoint))
+                if (i <= 2) {
+                    execSQL("INSERT INTO bookmarks VALUES (? ,?,'key','locator','Chapter','Quote',100,0,0.1,0.5)",
+                        arrayOf("mark$i", "b$i"))
+                    execSQL("INSERT INTO highlights VALUES (?,?,'range','locator','Passage','Chapter','yellow','Note',100,150,0,0.5)",
+                        arrayOf("highlight$i", "b$i"))
+                    execSQL("INSERT INTO pagination_cache VALUES (?, 'layout', '3,5,')", arrayOf(digest))
+                }
+            }
+            execSQL("INSERT INTO external_pdf_history VALUES ('content://external/1','External',500,?,8,1)", arrayOf(checkpoint))
+            if (version == 8) {
+                execSQL("INSERT INTO imported_files VALUES (?, 'fb2', 24, 'MISSING', ?, 36, 1)",
+                    arrayOf("a".repeat(64), "b".repeat(64)))
+                execSQL("INSERT INTO books VALUES ('converted',?,'Converted','[]',NULL,NULL,NULL,'old.fb2',42,NULL,'old.fb2')",
+                    arrayOf("a".repeat(64)))
+            }
+        }
+        openDatabase()
+        val dao = database.libraryDao()
+        val history = dao.history().first()
+        assertEquals(listOf("b4", "b3", "b2", "b1"), history.map { it.book.bookId })
+        assertEquals(4, dao.files().count { it.sourceSha256 == null })
+        for (row in history) {
+            val id = row.book.bookId
+            val asset = checkNotNull(dao.file(row.book.assetSha256))
+            assertNull(asset.sourceSha256)
+            assertNull(asset.sourceBytes)
+            assertNull(asset.spineHash)
+            assertTrue(row.available && row.originalAvailable && !row.unresolved)
+            val saved = checkNotNull(dao.readingState(id))
+            assertEquals(200L + id.last().digitToInt(), saved.lastReadAt)
+            assertEquals(0.5, saved.progression)
+            if (row.format == "pdf") {
+                assertEquals(2, decodePdfPosition(row.pdfCheckpoint)?.currentPageIndex)
+                assertEquals(8, row.book.pdfPageCount)
+            } else {
+                assertEquals("locator${id.last()}", saved.locator)
+                assertEquals("Quote", dao.bookmarks(id).first().single().excerpt)
+                assertEquals("Note", dao.highlights(id).first().single().note)
+                assertEquals("3,5,", database.paginationCacheDao().read(asset.sha256, "layout"))
+            }
+        }
+        val external = dao.externalPdfHistory().first().single()
+        assertEquals(checkpoint, external.checkpoint)
+        assertTrue(external.ownsReadGrant)
+        if (version == 8) {
+            val old = checkNotNull(dao.convertedFile("b".repeat(64)))
+            assertEquals(1, old.converterVersion)
+            assertEquals(36L, old.sourceBytes)
+            assertEquals("MISSING", old.state)
+            assertNull(old.spineHash)
+        }
+    }
+
     @Test
     fun productionV6MigrationKeepsEpubReadingDataAndCache() = runBlocking {
         database.close()

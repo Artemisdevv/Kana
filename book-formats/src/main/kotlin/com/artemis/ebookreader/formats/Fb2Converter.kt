@@ -4,7 +4,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.File
 
 internal class Fb2Converter(private val source: XmlSource) : BookConverter {
-    override val version = 1
+    override val version = ConversionVersion
     override val extension = if (source.zipped) "fb2.zip" else "fb2"
 
     override fun convert(output: File, sourceDigest: String, check: () -> Unit) {
@@ -17,6 +17,7 @@ internal class Fb2Converter(private val source: XmlSource) : BookConverter {
             val writer = BodyWriter(epub, index)
             source.parse(check, writer::event)
             check()
+            writer.content.finish()
             epub.finish(index.metadata, index.toc, index.images[index.cover], publisherCss(index.styles.toString()), sourceDigest)
         }
     }
@@ -56,7 +57,6 @@ private class Index(private val epub: EpubPackage) {
     private val description = StringBuilder()
     private var sectionCount = 0
     private var weight = 0
-    private var meaningful = false
     private var binary: ImageDecoder? = null
     private var imageId = ""
     private var imageCount = 0
@@ -103,7 +103,6 @@ private class Index(private val epub: EpubPackage) {
                     }
                     stack.getOrNull(1) == "body" -> {
                         weight += value.length * 4
-                        if (value.isNotBlank()) meaningful = true
                         if (title != null && text.length < 256) text.append(value.take(256 - text.length))
                     }
                 }
@@ -166,7 +165,6 @@ private class Index(private val epub: EpubPackage) {
                 title = sections.lastOrNull() ?: bodyHeading
                 text.clear()
             }
-            "image" -> meaningful = true
         }
     }
 
@@ -203,7 +201,7 @@ private class Index(private val epub: EpubPackage) {
     }
 
     fun complete() {
-        if (!meaningful || body == 0) invalid()
+        if (body == 0) invalid()
         if (description.isNotBlank()) metadata.fields += "description" to description.toString().trim()
         if (metadata.title.isBlank()) metadata.title = toc.firstOrNull()?.title ?: "Untitled"
     }
@@ -221,6 +219,7 @@ private data class Frame(val name: String, val reopen: String, val end: String, 
 private class BodyWriter(private val out: EpubPackage, private val index: Index) {
     private var number = 0
     private val stack = mutableListOf<Frame>()
+    val content = ReadingContent()
     private var notes = false
 
     fun event(p: XmlPullParser) {
@@ -237,7 +236,7 @@ private class BodyWriter(private val out: EpubPackage, private val index: Index)
             start(p)
         } else if (stack.isNotEmpty()) {
             when {
-                p.isText() -> out.write((p.text ?: invalid()).xml())
+                p.isText() -> out.write(content.text(p.text ?: invalid()).xml())
                 p.eventType == XmlPullParser.END_TAG -> {
                     if (p.depth == 2) {
                         closeChapter()
@@ -284,7 +283,7 @@ private class BodyWriter(private val out: EpubPackage, private val index: Index)
             val align = p.attr("align")
             if (style != null || align != null) {
                 safeStyle(style.orEmpty() + ";text-align:" + align.orEmpty())
-                    .takeIf { it.isNotEmpty() }?.let { append(" style=\"$it\"") }
+                    .takeIf { it.isNotEmpty() }?.let { append(" style=\"${it.xml()}\"") }
             }
             if (name == "td" || name == "th") for (key in listOf("colspan", "rowspan")) {
                 p.attr(key)?.toIntOrNull()?.takeIf { it in 1..1000 }?.let { append(" $key=\"$it\"") }
@@ -306,7 +305,9 @@ private class BodyWriter(private val out: EpubPackage, private val index: Index)
         if (name == "p" && tag == "span" && stack.last().hadTitleLine) out.write("<br/>")
         if (name == "p" && tag == "span") stack.last().hadTitleLine = true
         out.write("<$tag$id$attributes$suffix")
-        if (name == "image" && image == null) out.write(p.attr("alt").orEmpty().xml())
+        if (name == "image") {
+            if (image != null) content.visual() else out.write(content.missing(p.attr("alt")).xml())
+        }
         stack += Frame(name, "<$tag$attributes$suffix", end)
     }
 }

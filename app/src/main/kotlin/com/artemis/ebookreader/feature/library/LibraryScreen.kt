@@ -66,6 +66,7 @@ import com.artemis.ebookreader.data.preferences.LibraryViewMode
 import com.artemis.ebookreader.ui.BookCover
 import com.artemis.ebookreader.ui.BookCoverMotion
 import com.artemis.ebookreader.ui.BookRow
+import com.artemis.ebookreader.ui.repairMessage
 import com.artemis.ebookreader.ui.BookRowCoverHeight
 import com.artemis.ebookreader.ui.BookSelectionMark
 import com.artemis.ebookreader.ui.libraryBookGesture
@@ -115,7 +116,7 @@ internal fun LibraryScreen(
         if (fileTypes == null) null else books?.filter { it.shelf.matchesLibraryFilters(term, fileTypes) }
     }
     val selectableIds = remember(filteredBooks) {
-        filteredBooks.orEmpty().filter { it.shelf.available }.mapTo(mutableSetOf()) { it.shelf.book.bookId }
+        filteredBooks.orEmpty().filter { it.shelf.originalAvailable }.mapTo(mutableSetOf()) { it.shelf.book.bookId }
     }
     val visibleSelection = remember(selection, selectableIds) { selection?.visible(selectableIds) }
     LaunchedEffect(selectableIds, filteredBooks != null, selection?.session) {
@@ -181,7 +182,7 @@ internal fun LibraryScreen(
                                             } else Modifier
                                             Column(
                                                 modifier = Modifier.fillMaxWidth().then(outline)
-                                                    .libraryBookGesture(selected, entry.available, open, onLongClick, Role.Button),
+                                                    .libraryBookGesture(selected, entry.originalAvailable, open, onLongClick, Role.Button),
                                                 verticalArrangement = Arrangement.spacedBy(5.dp),
                                             ) {
                                                 BookCover(
@@ -201,7 +202,7 @@ internal fun LibraryScreen(
                                                     Text(
                                                         item.displayName ?: stringResource(R.string.untitled_book),
                                                         modifier = Modifier.fillMaxWidth().padding(
-                                                            end = if (selected != null && entry.available) 22.dp else 0.dp,
+                                                            end = if (selected != null && entry.originalAvailable) 22.dp else 0.dp,
                                                             bottom = 2.dp,
                                                         ),
                                                         style = MaterialTheme.typography.bodySmall,
@@ -209,10 +210,11 @@ internal fun LibraryScreen(
                                                         maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
-                                                    if (selected != null && entry.available) {
+                                                    if (selected != null && entry.originalAvailable) {
                                                         BookSelectionMark(selected, Modifier.align(Alignment.TopEnd))
                                                     }
                                                 }
+                                                entry.repairMessage()?.let { Text(stringResource(it), style = MaterialTheme.typography.labelSmall) }
                                                 val label = entry.sourceLabel
                                                 if (label != null) {
                                                     Text(label, style = MaterialTheme.typography.labelSmall)

@@ -94,7 +94,7 @@ private fun File.isWithin(directory: File): Boolean = path.startsWith(directory.
 
 private fun File.isStoredBookName() = Sha256Pattern.matches(nameWithoutExtension) && isBookExtension(extension)
 private fun File.isStoredCoverName() = Sha256Pattern.matches(nameWithoutExtension) && extension == "jpg"
-private val importScratchName = Regex("(?:book|cover)-[0-9]+\\.part")
+private val importScratchName = Regex("(?:book|cover|incoming|normalized)-[0-9]+\\.part")
 
 internal fun isRemovableScratch(entry: StorageEntry, staging: File, active: Set<File>): Boolean =
     entry.type == StorageNodeType.File && entry.links == 1L && entry.file.parentFile == staging &&
@@ -154,7 +154,7 @@ internal fun scanLibraryStorage(
             expected += original
             val source = owned[original]
             if (source?.type == StorageNodeType.File) libraryBytes += source.bytes
-            if (checkIntegrity && source?.bytes != asset.sourceBytes) {
+            if (checkIntegrity && (source?.bytes != asset.sourceBytes || !asset.originalAvailable)) {
                 issues += IntegrityIssue(if (source == null) IntegrityIssueKind.Missing else IntegrityIssueKind.Mismatched, label)
             }
         }

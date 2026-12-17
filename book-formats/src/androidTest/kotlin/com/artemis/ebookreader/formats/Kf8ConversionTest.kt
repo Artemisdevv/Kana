@@ -15,13 +15,14 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class Kf8ConversionTest {
+    private val testAssets = InstrumentationRegistry.getInstrumentation().context.assets
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun <T> withAsset(name: String, block: (File) -> T): T {
-        assumeTrue("Stage tools/mobi-fixtures samples first", name in context.assets.list("").orEmpty())
+        assumeTrue("Stage tools/mobi-fixtures samples first", name in testAssets.list("").orEmpty())
         val source = File.createTempFile("kf8-src-", ".azw3", context.cacheDir)
         try {
-            context.assets.open(name).use { input -> source.outputStream().use { input.copyTo(it) } }
+            testAssets.open(name).use { input -> source.outputStream().use { input.copyTo(it) } }
             return block(source)
         } finally {
             source.delete()
@@ -150,7 +151,7 @@ class Kf8ConversionTest {
             parts = listOf(
                 MobiPart("html", 0, part0),
                 MobiPart("html", 1, part1),
-                MobiPart("ncx", 0, ncx),
+                MobiPart("ncx", 3, ncx),
                 MobiPart("css", 0, css),
                 MobiPart("png", 0, png),
                 MobiPart("ttf", 1, fakeTtf),

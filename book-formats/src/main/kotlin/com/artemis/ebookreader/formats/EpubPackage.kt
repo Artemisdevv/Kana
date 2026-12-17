@@ -22,6 +22,7 @@ internal class EpubPackage(file: File) : Closeable {
     private val zip = ZipOutputStream(file.outputStream().buffered(65536))
     private val resources = mutableListOf<Resource>()
     private val inlineSvgXhtml = mutableSetOf<String>()
+    private val mathXhtml = mutableSetOf<String>()
     private val spine = mutableListOf<Int>()
     private var size = 0
     private var total = 0L
@@ -54,6 +55,10 @@ internal class EpubPackage(file: File) : Closeable {
 
     internal fun markInlineSvgXhtml(href: String) {
         inlineSvgXhtml += href
+    }
+
+    fun markMath(href: String) {
+        mathXhtml += href
     }
 
     fun chapter(path: String, title: String, language: String) {
@@ -124,6 +129,7 @@ internal class EpubPackage(file: File) : Closeable {
                 val properties = mutableListOf<String>()
                 if (resource == cover) properties += "cover-image"
                 if (resource.mime == "application/xhtml+xml" && resource.href in inlineSvgXhtml) properties += "svg"
+                if (resource.href in mathXhtml) properties += "mathml"
                 if (properties.isNotEmpty()) append(" properties=\"${properties.joinToString(" ")}\"")
                 append("/>")
             }

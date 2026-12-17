@@ -127,7 +127,7 @@ static int emit(Output *out, const char *key, int id, const void *data, size_t s
     if (id < 0 && size > 65536) return LIMIT;
     if (id >= 0) {
         if (++out->parts > MAX_PARTS) return LIMIT;
-        if (strcmp(key, "html") == 0) {
+        if (strcmp(key, "m:html") == 0 || strcmp(key, "f:html") == 0 || strcmp(key, "r:html") == 0) {
             if (size > MAX_MARKUP - out->markup) return LIMIT;
             out->markup += size;
         } else if (size > MAX_RESOURCE) return LIMIT;
@@ -175,7 +175,7 @@ static int metadata(Output *out, const MOBIData *book, bool palmdoc) {
     return palmdoc ? emit(out, "palmdoc", -1, "1", 1) : LEGACY;
 }
 
-static int emit_parts(Output *out, const MOBIPart *part, bool kf8) {
+static int emit_parts(Output *out, const MOBIPart *part, bool kf8, char collection) {
     size_t count = 0;
     for (; part; part = part->next) {
         if (++count > MAX_PARTS + 2 || part->uid > INT_MAX) return LIMIT;
@@ -192,7 +192,10 @@ static int emit_parts(Output *out, const MOBIPart *part, bool kf8) {
             case T_SVG: if (!kf8) continue; kind = "svg"; break;
             default: continue;
         }
-        int rc = emit(out, kind, (int)part->uid, part->data, part->size);
+        char wire_kind[16];
+        int n = snprintf(wire_kind, sizeof(wire_kind), "%c:%s", collection, kind);
+        if (n < 0 || (size_t)n >= sizeof(wire_kind)) return INVALID;
+        int rc = emit(out, wire_kind, (int)part->uid, part->data, part->size);
         if (rc < 0) return rc;
     }
     return LEGACY;
@@ -237,10 +240,10 @@ static int extract(FILE *file, MOBIData *book, Output *out) {
     else if (!kf8 && raw->flow->size < book->rh->text_length) rc = INVALID;
     else {
         rc = metadata(out, book, palmdoc);
-        if (!rc) rc = emit_parts(out, raw->markup, kf8);
+        if (!rc) rc = emit_parts(out, raw->markup, kf8, 'm');
         if (!rc && !out->markup) rc = INVALID;
-        if (!rc) rc = emit_parts(out, raw->flow->next, kf8);
-        if (!rc) rc = emit_parts(out, raw->resources, kf8);
+        if (!rc) rc = emit_parts(out, raw->flow->next, kf8, 'f');
+        if (!rc) rc = emit_parts(out, raw->resources, kf8, 'r');
         if (!rc) rc = hybrid ? HYBRID : kf8 ? KF8 : LEGACY;
     }
     mobi_free_rawml(raw);

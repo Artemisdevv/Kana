@@ -82,6 +82,18 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
 
     override fun onCreate() {
         super.onCreate()
+        // Isolated service processes have a different UID, including API 24-28.
+        if (android.os.Process.myUid() != applicationInfo.uid) return
+        val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName() else {
+            // Android 7 and 8 have no public Application.getProcessName().
+            runCatching {
+                java.io.FileInputStream("/proc/self/cmdline").use { input ->
+                    val buffer = ByteArray(256)
+                    String(buffer, 0, input.read(buffer), Charsets.UTF_8).substringBefore('\u0000')
+                }
+            }.getOrNull()
+        }
+        if (process != null && process != packageName) return
         readerAppearance
         scope.launch(Dispatchers.Main) { updates.startAutomaticCheck() }
         scope.launch {

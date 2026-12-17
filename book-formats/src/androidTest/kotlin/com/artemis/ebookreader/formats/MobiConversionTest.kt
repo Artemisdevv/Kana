@@ -14,13 +14,14 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class MobiConversionTest {
+    private val testAssets = InstrumentationRegistry.getInstrumentation().context.assets
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun <T> withAsset(name: String, block: (File) -> T): T {
-        assumeTrue("Stage tools/mobi-fixtures samples first", name in context.assets.list("").orEmpty())
+        assumeTrue("Stage tools/mobi-fixtures samples first", name in testAssets.list("").orEmpty())
         val source = File.createTempFile("mobi-src-", ".mobi", context.cacheDir)
         try {
-            context.assets.open(name).use { input -> source.outputStream().use { input.copyTo(it) } }
+            testAssets.open(name).use { input -> source.outputStream().use { input.copyTo(it) } }
             return block(source)
         } finally {
             source.delete()

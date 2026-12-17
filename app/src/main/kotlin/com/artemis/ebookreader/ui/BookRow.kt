@@ -69,7 +69,7 @@ internal fun BookRow(
     else Modifier
     Row(
         modifier = modifier.fillMaxWidth().then(decoration)
-            .libraryBookGesture(selected, book.available, onOpen, onLongClick).padding(16.dp),
+            .libraryBookGesture(selected, book.originalAvailable, onOpen, onLongClick).padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -84,9 +84,9 @@ internal fun BookRow(
             Details(author.ifBlank { stringResource(R.string.unknown_author) })
             if (book.isPdf) Details(book.pdfLibraryLabel())
             book.sourceLabel?.let { Details(it) }
-            if (!book.available) Details(stringResource(R.string.file_missing_label))
+            book.repairMessage()?.let { Details(stringResource(it)) }
         }
-        if (selected != null && book.available) BookSelectionMark(selected)
+        if (selected != null && book.originalAvailable) BookSelectionMark(selected)
     }
 }
 
@@ -187,9 +187,18 @@ private fun Details(text: String) {
 }
 
 @StringRes
+internal fun ShelfBook.repairMessage(): Int? = when {
+    !available && !originalAvailable -> R.string.file_missing_label
+    !available -> R.string.reading_copy_missing
+    !originalAvailable -> R.string.original_copy_missing
+    unresolved -> R.string.reading_data_unresolved
+    else -> null
+}
+
 internal fun bookProblemMessage(problem: BookProblem): Int = when (problem) {
     BookProblem.UnsupportedMobi -> R.string.mobi_unsupported
     BookProblem.Parser -> R.string.mobi_parser_failed
+    BookProblem.ContentLoss -> R.string.book_conversion_content_loss
     BookProblem.Unsupported -> R.string.book_unsupported
     BookProblem.Corrupt -> R.string.book_corrupt
     BookProblem.Protected -> R.string.book_protected

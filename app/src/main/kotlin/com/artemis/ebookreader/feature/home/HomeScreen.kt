@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.artemis.ebookreader.ui.repairMessage
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.displayName
 import com.artemis.ebookreader.data.preferences.BookDisplayName
@@ -198,7 +199,7 @@ private fun BookDetails(book: ShelfBook, nameMode: BookDisplayName, featured: Bo
         overflow = TextOverflow.Ellipsis,
     )
     book.lastReadAt?.let { Text(lastReadLabel(it), style = style, color = color) }
-    if (!book.available) Text(stringResource(R.string.file_missing_label), style = style, color = color)
+    book.repairMessage()?.let { Text(stringResource(it), style = style, color = color) }
 }
 
 @Composable

@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.data.library
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.AutoMigration
 import androidx.room.Database
@@ -27,6 +28,8 @@ internal data class ImportedFile(
     val sourceSha256: String? = null,
     val sourceBytes: Long? = null,
     val converterVersion: Int? = null,
+    @ColumnInfo(defaultValue = "1") val originalAvailable: Boolean = true,
+    val spineHash: String? = null,
 )
 
 @Entity(
@@ -70,6 +73,18 @@ internal data class ReadingState(
     val historyHiddenAt: Long? = null,
 )
 
+// A new checkpoint must never overwrite an unresolved position from a prior rendition.
+@Entity(
+    tableName = "unresolved_positions",
+    foreignKeys = [ForeignKey(Book::class, ["bookId"], ["bookId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index(value = ["bookId"])],
+)
+internal data class UnresolvedPosition(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val digest: String,
+    @Embedded val previous: ReadingState,
+)
+
 internal data class ReadingReset(val previous: ReadingState, val token: Long)
 
 @Entity(tableName = "external_pdf_history")
@@ -111,6 +126,8 @@ internal data class ShelfBook(
     val fileSize: Long?,
     val format: String,
     val pdfCheckpoint: String? = null,
+    val originalAvailable: Boolean = available,
+    val unresolved: Boolean = false,
 )
 
 internal data class DetailsRecord(
@@ -119,8 +136,17 @@ internal data class DetailsRecord(
     val bookmarkCount: Int,
 )
 
+private const val AvailabilityColumns = """
+    SELECT b.*, (f.state = 'PRESENT') AS available,
+        CASE WHEN f.sourceSha256 IS NULL THEN f.state = 'PRESENT' ELSE f.originalAvailable END AS originalAvailable,
+        (EXISTS(SELECT 1 FROM unresolved_positions u WHERE u.bookId=b.bookId)
+          OR EXISTS(SELECT 1 FROM bookmarks k WHERE k.bookId=b.bookId AND k.locationKey LIKE 'unresolved:%')
+          OR EXISTS(SELECT 1 FROM highlights h WHERE h.bookId=b.bookId AND h.rangeKey LIKE 'unresolved:%')) AS unresolved,
+"""
+
 private const val ShelfColumns = """
-    SELECT b.*, (f.state = 'PRESENT') AS available, s.lastReadAt, s.section, s.progression,
+    $AvailabilityColumns
+        s.lastReadAt, s.section, s.progression,
            COALESCE(f.sourceBytes, f.byteLength) AS fileSize, f.format, CASE WHEN f.format = 'pdf' THEN s.locator END AS pdfCheckpoint
     FROM books b JOIN imported_files f ON b.assetSha256 = f.sha256
 """
@@ -150,7 +176,8 @@ internal abstract class LibraryDao {
     abstract fun recent(): Flow<List<ShelfBook>>
 
     @Query("""
-        SELECT b.*, (f.state = 'PRESENT') AS available, s.lastReadAt, s.section, s.progression,
+        $AvailabilityColumns
+        s.lastReadAt, s.section, s.progression,
             COALESCE(f.sourceBytes, f.byteLength) AS fileSize, f.format, s.locator AS checkpoint,
             CASE WHEN f.format = 'pdf' THEN s.locator END AS pdfCheckpoint,
             (SELECT COUNT(*) FROM bookmarks m WHERE m.bookId = b.bookId) AS bookmarkCount
@@ -284,6 +311,56 @@ internal abstract class LibraryDao {
         return previous.takeIf { deleteHighlight(bookId, id) == 1 }
     }
 
+    @Query("UPDATE imported_files SET originalAvailable = :available WHERE sha256 = :digest")
+    abstract suspend fun setOriginalAvailable(digest: String, available: Boolean)
+
+    @Query("SELECT * FROM unresolved_positions WHERE bookId = :id")
+    abstract suspend fun unresolvedPositions(id: String): List<UnresolvedPosition>
+
+    @Insert
+    abstract suspend fun preservePosition(position: UnresolvedPosition)
+
+    @Query("SELECT * FROM bookmarks WHERE bookId = :id")
+    abstract suspend fun repairBookmarks(id: String): List<Bookmark>
+
+    @Query("SELECT * FROM highlights WHERE bookId = :id")
+    abstract suspend fun repairHighlights(id: String): List<Highlight>
+
+    @Update
+    abstract suspend fun updateBookmark(row: Bookmark)
+
+    @Update
+    abstract suspend fun updateHighlight(row: Highlight)
+
+    @Update
+    abstract suspend fun updateFile(row: ImportedFile)
+
+    @Query("UPDATE books SET assetSha256 = :newDigest WHERE bookId = :id AND assetSha256 = :oldDigest")
+    abstract suspend fun switchAsset(id: String, oldDigest: String, newDigest: String): Int
+
+    @Transaction
+    open suspend fun replacePublication(old: ImportedFile, replacement: ImportedFile, plan: RepairPlan) {
+        check(file(old.sha256) == old)
+        check(readingState(plan.id) == plan.previous)
+        check(repairBookmarks(plan.id).toSet() == plan.bookmarks.keys)
+        check(repairHighlights(plan.id).toSet() == plan.highlights.keys)
+        // Release the unique source key inside this transaction only.
+        updateFile(old.copy(sourceSha256 = null))
+        insertFile(replacement)
+        check(switchAsset(plan.id, old.sha256, replacement.sha256) == 1)
+        if (plan.previous != null) {
+            if (plan.archive) preservePosition(UnresolvedPosition(digest = old.sha256, previous = plan.previous))
+            updateReadingState(checkNotNull(plan.next))
+        }
+        for (row in plan.bookmarks.values) updateBookmark(row)
+        // Free keys that are changing before assigning context-based keys.
+        for ((before, after) in plan.highlights) {
+            if (before.rangeKey != after.rangeKey) updateHighlight(before.copy(rangeKey = "repair:" + before.highlightId))
+        }
+        for (row in plan.highlights.values) updateHighlight(row)
+        check(deleteFileRow(old.sha256) == 1)
+    }
+
     @Insert
     abstract suspend fun insertFile(file: ImportedFile)
 
@@ -369,14 +446,15 @@ internal abstract class LibraryDao {
 @Database(
     entities = [
         Book::class, ImportedFile::class, ReadingState::class, Bookmark::class, Highlight::class,
-        PaginationCacheEntry::class, ExternalPdfReading::class,
+        PaginationCacheEntry::class, ExternalPdfReading::class, UnresolvedPosition::class,
     ],
-    version = 8,
+    version = 9,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
+        AutoMigration(from = 8, to = 9),
     ],
 )
 internal abstract class LibraryDatabase : RoomDatabase() {

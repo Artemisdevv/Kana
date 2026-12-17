@@ -2,7 +2,6 @@ package com.artemis.ebookreader.formats
 
 import android.graphics.BitmapFactory
 import java.io.InputStreamReader
-import java.util.IdentityHashMap
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -22,15 +21,22 @@ internal fun normalizeKf8(book: MobiData, epub: EpubPackage, digest: String, che
     normalizeBook(book, epub, digest, kf8 = true, check)
 }
 
+private val MobiPart.spineId: Int get() = if (key.collection == CollectionId.Flow) 65536 + uid else uid
+
 private fun normalizeBook(book: MobiData, epub: EpubPackage, digest: String, kf8: Boolean, check: () -> Unit) {
     check()
     val markup = book.parts.filter { it.kind == "html" }
     if (markup.isEmpty()) invalid()
-    limit(markup.size <= 256 && markup.sumOf { it.bytes.size.toLong() } <= 16L * 1024 * 1024)
+    limit(markup.size <= 256 && markup.sumOf { it.size.toLong() } <= 16L * 1024 * 1024)
+    limit(markup.all { it.size <= 8 * 1024 * 1024 })
+    val keys = mutableSetOf<PartKey>()
+    for (part in book.parts) {
+        if (!keys.add(part.key)) invalid()
+    }
     val metadata = book.publicationMetadata()
     epub.start()
     val plain = !kf8 && book.first("palmdoc") == "1" && markup.size == 1 &&
-        !htmlTags.containsMatchIn(markup.single().bytes.decodeToString(0, minOf(4096, markup.single().bytes.size)))
+        !htmlTags.containsMatchIn(markup.single().bytes.decodeToString(0, minOf(4096, markup.single().size)))
     if (plain) {
         writeTextBook(markup.single().bytes, metadata, epub, digest, check)
         return
@@ -38,7 +44,7 @@ private fun normalizeBook(book: MobiData, epub: EpubPackage, digest: String, kf8
 
     val budget = MarkupBudget(check)
     val navigation = book.parts.firstOrNull { it.kind == "ncx" }?.let {
-        limit(it.bytes.size <= 2 * 1024 * 1024)
+        limit(it.size <= 2 * 1024 * 1024)
         mobiNavigation(budget.parse(it.bytes, xml = true))
     }.orEmpty()
     val chapters = MobiSpine(metadata, navigation, kf8, check)
@@ -48,42 +54,64 @@ private fun normalizeBook(book: MobiData, epub: EpubPackage, digest: String, kf8
             metadata.title = document.title().cleanText()
             limit(metadata.title.length <= 4096)
         }
-        chapters.index(part.uid, document)
+        chapters.index(part.spineId, document)
     }
     if (metadata.title.isBlank()) metadata.title = chapters.firstHeading ?: "Untitled"
-    for (part in book.parts) if (part.kind == "css") {
-        limit(part.bytes.size <= 256 * 1024)
+    val stylesheets = book.parts.filter { it.kind == "css" }.associateBy { it.key }
+    val selected = if (chapters.stylesheets.isEmpty()) stylesheets.values else chapters.stylesheets.mapNotNull(stylesheets::get)
+    for (part in selected) {
+        check()
+        limit(part.size <= 256 * 1024)
         chapters.styles(part.bytes.decodeToString())
     }
     if (kf8) chapters.collectCssImageIds()
-    val cover = book.first("cover")?.toIntOrNull() ?: chapters.coverImage
-    val images = mutableMapOf<Int, Resource>()
-    for (part in book.parts) {
-        val isRaster = part.kind in imageTypes.values || part.kind == "jpeg"
-        val isSvg = kf8 && part.kind == "svg"
-        if ((!isRaster && !isSvg) || (part.uid != cover && part.uid !in chapters.imageIds)) continue
+    val cover = book.first("cover")?.toIntOrNull()?.let { PartKey(CollectionId.Resource, it) } ?: chapters.coverImage
+    val images = mutableMapOf<PartKey, Resource>()
+    // Resolve raster dependencies before serializing any standalone drawing.
+    val drawings = linkedMapOf<PartKey, MobiPart>()
+    if (kf8) for (part in book.parts) {
+        if (part.kind != "svg" || (part.key != cover && part.key !in chapters.imageIds)) continue
         check()
-        limit(images.size < 2048 && part.uid >= 0 && part.bytes.size <= 8 * 1024 * 1024)
-        if (part.uid in images) invalid()
-        val image = if (isSvg) {
-            if (!isSafeSvg(part.bytes, check)) continue
-            Resource("image-${part.uid}.svg", "image/svg+xml")
-        } else {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(part.bytes, 0, part.bytes.size, bounds)
-            val ext = imageTypes[bounds.outMimeType] ?: continue
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) continue
-            limit(bounds.outWidth.toLong() * bounds.outHeight <= 32_000_000)
-            Resource("image-${part.uid}.$ext", bounds.outMimeType)
+        limit(part.size <= 2 * 1024 * 1024)
+        val doc = budget.parse(part.bytes, xml = true)
+        val root = doc.children().singleOrNull()?.takeIf { it.normalName() == "svg" } ?: continue
+        if (drawings.put(part.key, part) != null) invalid()
+        root.collectRasters(chapters.imageIds)
+    }
+    for (part in book.parts) {
+        if (part.kind !in imageTypes.values && part.kind != "jpeg") continue
+        if (part.key != cover && part.key !in chapters.imageIds) continue
+        check()
+        limit(images.size < 2048 && part.uid >= 0 && part.size <= 8 * 1024 * 1024)
+        if (part.key in images) invalid()
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val bytes = part.bytes
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val ext = imageTypes[bounds.outMimeType] ?: continue
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) continue
+        limit(bounds.outWidth.toLong() * bounds.outHeight <= 32_000_000)
+        val image = Resource("image-${part.key}.$ext", bounds.outMimeType)
+        epub.image(image, bytes)
+        images[part.key] = image
+    }
+    val replay = MarkupBudget(check)
+    for ((uid, part) in drawings) {
+        val root = replay.parse(part.bytes, xml = true).children().single()
+        if (uid in images) invalid()
+        val svg = chapters.drawing(root, "s$uid", images)
+        if (svg == null) {
+            root.svgAlternative()?.let { chapters.alternatives[uid] = it }
+            continue
         }
-        epub.image(image, part.bytes)
-        images[part.uid] = image
+        val image = Resource("image-$uid.svg", "image/svg+xml")
+        epub.image(image, svg.toByteArray())
+        images[uid] = image
     }
     val extraCss = if (kf8) {
         emitKf8Fonts(book.parts, chapters.rawCss(), epub, images.size, check) +
             rewriteKf8CssImages(chapters.rawCss(), images)
     } else ""
-    chapters.write(epub, images)
+    chapters.write(epub, images, markup, replay)
     epub.finish(metadata, chapters.toc(), images[cover], chapters.css() + extraCss, digest)
 }
 
@@ -139,6 +167,8 @@ private class MarkupBudget(private val check: () -> Unit) {
     private var attributes = 0
 
     fun parse(bytes: ByteArray, xml: Boolean = false): Document {
+        var localTags = 0
+        var localAttributes = 0
         var run = 0
         var tag = false
         var fields = 0
@@ -146,7 +176,7 @@ private class MarkupBudget(private val check: () -> Unit) {
             if (i and 65535 == 0) check()
             when (bytes[i].toInt()) {
                 60 -> { // <
-                    limit(++tags <= 200000)
+                    limit(++tags <= 200000 && ++localTags <= 100000)
                     tag = true
                     run = 0
                     fields = 0
@@ -155,7 +185,7 @@ private class MarkupBudget(private val check: () -> Unit) {
                     tag = false
                     run = 0
                 }
-                61 -> if (tag) limit(++fields <= 64 && ++attributes <= 200000) // =
+                61 -> if (tag) limit(++fields <= 64 && ++attributes <= 200000 && ++localAttributes <= 65536) // =
             }
             limit(++run <= if (tag) 32768 else 1024 * 1024)
         }
@@ -200,22 +230,17 @@ private fun writeTextBook(bytes: ByteArray, metadata: Metadata, epub: EpubPackag
 }
 
 private fun path(chapter: Int) = "chapter-$chapter.xhtml"
-private val resource = Regex("""(?:resource|flow)(\d{1,10})\.[a-zA-Z0-9]+""")
-private fun Element.imageId(): Int? {
+private val resource = Regex("""(resource|flow)(\d{1,10})\.(?:png|jpe?g|gif|svg)""", RegexOption.IGNORE_CASE)
+private val stylesheet = Regex("""(resource|flow)(\d{1,10})\.css""", RegexOption.IGNORE_CASE)
+private fun Element.imageId(): PartKey? {
     val source = attr("src").removePrefix("./")
-    return resource.matchEntire(source)?.groupValues?.get(1)?.toIntOrNull()
-        ?: attr("recindex").toIntOrNull()?.takeIf { it > 0 }?.minus(1)
-}
-
-private fun Element.svgImageId(): Int? {
-    val image = selectFirst("image") ?: return null
-    val source = image.attr("xlink:href").ifBlank { image.attr("href") }.removePrefix("./")
-    return resource.matchEntire(source)?.groupValues?.get(1)?.toIntOrNull()
+    if (source.isNotEmpty()) return resource.matchEntire(source)?.partKey()
+    return attr("recindex").toIntOrNull()?.takeIf { it > 0 }?.let { PartKey(CollectionId.Resource, it - 1) }
 }
 
 private val fontTypes = mapOf("ttf" to "font/ttf", "otf" to "font/otf")
 private val fontFaceRule = Regex("""@font-face\s*\{([^{}]{1,2048})\}""", RegexOption.IGNORE_CASE)
-private val fontUrl = Regex("""url\(\s*['"]?(?:\./)?(?:resource|flow)(\d{1,10})\.(ttf|otf)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+private val fontUrl = Regex("""url\(\s*['"]?(?:\./)?(resource|flow)(\d{1,10})\.(ttf|otf)['"]?\s*\)""", RegexOption.IGNORE_CASE)
 private val fontFamilyName = Regex("""[A-Za-z0-9 _.-]{1,128}""")
 
 private fun emitKf8Fonts(
@@ -225,21 +250,22 @@ private fun emitKf8Fonts(
     existingCount: Int,
     check: () -> Unit,
 ): String {
-    val available = mutableMapOf<Int, MobiPart>()
+    val available = mutableMapOf<PartKey, MobiPart>()
     for (part in parts) {
-        if (part.kind !in fontTypes || part.uid < 0 || part.bytes.size > 8 * 1024 * 1024) continue
+        if (part.kind !in fontTypes || part.uid < 0 || part.size > 8 * 1024 * 1024) continue
         if (available.size >= 64) break
-        available.putIfAbsent(part.uid, part)
+        available.putIfAbsent(part.key, part)
     }
     if (available.isEmpty() || css.isBlank()) return ""
-    val emitted = mutableMapOf<Int, Resource>()
+    val emitted = mutableMapOf<PartKey, Resource>()
     return buildString {
         for (match in fontFaceRule.findAll(css)) {
             check()
             val body = match.groupValues[1]
             val urlMatch = fontUrl.find(body) ?: continue
-            val uid = urlMatch.groupValues[1].toIntOrNull() ?: continue
+            val uid = urlMatch.partKey()
             val part = available[uid] ?: continue
+            if (!part.kind.equals(urlMatch.groupValues[3], true)) continue
             val font = emitted.getOrPut(uid) {
                 limit(existingCount + emitted.size < 2048)
                 val mime = fontTypes.getValue(part.kind)
@@ -277,33 +303,18 @@ private fun emitKf8Fonts(
     }
 }
 
-private fun isSafeSvg(bytes: ByteArray, check: () -> Unit): Boolean {
-    if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return false
-    val doc = runCatching { MarkupBudget(check).parse(bytes, xml = true) }.getOrNull() ?: return false
-    val root = doc.children().firstOrNull { it.normalName() == "svg" } ?: return false
-    for (el in root.getAllElements()) {
-        if (el.normalName() == "script" || el.normalName() == "foreignobject") return false
-        for (attr in el.attributes()) {
-            val key = attr.key.lowercase()
-            val value = attr.value.trim().lowercase()
-            if (key.startsWith("on") || "javascript:" in value || "http://" in value || "https://" in value) return false
-        }
-    }
-    return true
-}
-
-private val cssImageUrl = Regex("""url\(\s*['"]?(?:\./)?(?:resource|flow)(\d{1,10})\.(?:jpe?g|png|gif|svg)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+private val cssImageUrl = Regex("""url\(\s*['"]?(?:\./)?(resource|flow)(\d{1,10})\.(?:jpe?g|png|gif|svg)['"]?\s*\)""", RegexOption.IGNORE_CASE)
 private val cssRuleBlock = Regex("""([.]?[a-zA-Z_][a-zA-Z_0-9-]{0,63})\s*\{([^{}]{1,2048})\}""")
 private val cssBgImage = Regex("""background(?:-image)?\s*:\s*([^;}{]{1,512})""", RegexOption.IGNORE_CASE)
 
-private fun rewriteKf8CssImages(css: String, images: Map<Int, Resource>): String {
+private fun rewriteKf8CssImages(css: String, images: Map<PartKey, Resource>): String {
     if (css.isBlank() || images.isEmpty()) return ""
     return buildString {
         for (match in cssRuleBlock.findAll(css)) {
             val (name, body) = match.destructured
             val bg = cssBgImage.find(body) ?: continue
             val url = cssImageUrl.find(bg.groupValues[1]) ?: continue
-            val uid = url.groupValues[1].toIntOrNull() ?: continue
+            val uid = url.partKey()
             val image = images[uid] ?: continue
             val selector = when (name) {
                 "p", "table", "td", "th", "strong", "code" -> name
@@ -314,68 +325,12 @@ private fun rewriteKf8CssImages(css: String, images: Map<Int, Resource>): String
     }
 }
 
-private val safeSvgTags = setOf(
-    "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon",
-    "text", "tspan", "defs", "lineargradient", "radialgradient", "stop", "title", "desc",
-)
-private val safeSvgAttrs = setOf(
-    "viewbox", "width", "height", "preserveaspectratio", "d", "cx", "cy", "r", "rx", "ry",
-    "x", "y", "x1", "y1", "x2", "y2", "points", "fill", "stroke", "stroke-width",
-    "stroke-linecap", "stroke-linejoin", "opacity", "fill-opacity", "stroke-opacity",
-    "transform", "offset", "stop-color", "stop-opacity", "id", "class",
-)
-private val safeSvgValue = Regex("""[a-zA-Z0-9 #.,%()_+*/-]{1,4096}""")
-
-private fun writeSafeInlineSvg(svg: Element, epub: EpubPackage, check: () -> Unit): Boolean {
-    for (el in svg.getAllElements()) {
-        val name = el.normalName()
-        if (name !in safeSvgTags) return false
-        for (attr in el.attributes()) {
-            val k = attr.key.lowercase()
-            val v = attr.value.trim()
-            if (k == "xmlns" || k.startsWith("xmlns:")) continue
-            if (k !in safeSvgAttrs || !safeSvgValue.matches(v)) return false
-            val low = v.lowercase()
-            if ("url(" in low && !Regex("""url\(\s*#[a-zA-Z_][a-zA-Z0-9_-]*\s*\)""").matches(low)) return false
-        }
-    }
-    var hasVector = false
-    fun emit(el: Element) {
-        check()
-        val tag = el.normalName()
-        if (tag in setOf("path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text")) hasVector = true
-        epub.write("<$tag")
-        if (tag == "svg") epub.write(""" xmlns="http://www.w3.org/2000/svg"""")
-        for (attr in el.attributes()) {
-            val k = attr.key.lowercase()
-            if (k in safeSvgAttrs) epub.write(" $k=\"${attr.value.trim().cleanText().xml()}\"")
-        }
-        val children = el.children()
-        val text = el.ownText().cleanText()
-        if (children.isEmpty() && text.isEmpty()) {
-            epub.write("/>")
-        } else {
-            epub.write(">")
-            if (text.isNotEmpty()) epub.write(text.xml())
-            for (child in children) emit(child)
-            epub.write("</$tag>")
-        }
-    }
-    val hasShape = svg.getAllElements().any {
-        it.normalName() in setOf("path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text")
-    }
-    if (!hasShape) return false
-    emit(svg)
-    return hasVector
-}
-
-private val skip = setOf(
-    "script", "style", "iframe", "svg", "math", "object", "embed", "template",
-    "applet", "audio", "video", "canvas", "link", "meta", "guide", "reference",
-)
+private val skip = setOf("script", "style", "iframe", "template", "link", "meta", "guide", "reference")
+private val fallbackTags = setOf("object", "embed", "applet", "audio", "video", "canvas")
 private val splitParents = setOf("body", "div", "section", "article", "main", "blockquote", "center")
 private val headingTags = setOf("h1", "h2", "h3", "h4", "h5", "h6")
 private val blockTags = setOf("p", "div", "section", "table", "ul", "ol", "blockquote", "pre", "center")
+private val blockOutputTags = setOf("p", "div", "table", "ul", "ol", "dl", "blockquote", "pre", "aside", "figure", "hr")
 
 // The legacy rendition is usually one HTML part. First resolve the complete
 // source-order anchor index, then emit XHTML with only validated destinations.
@@ -385,16 +340,17 @@ private class MobiSpine(
     private val kf8: Boolean,
     private val check: () -> Unit,
 ) {
-    private val documents = linkedMapOf<Int, Element>()
-    private val breaks = IdentityHashMap<Element, Int>()
-    private val ids = IdentityHashMap<Element, String>()
+    private val documents = mutableSetOf<Int>()
+    private val breaks = mutableMapOf<Int, Int>()
+    private val ids = mutableMapOf<Int, String>()
     private val targets = mutableMapOf<String, String>()
     private val headingList = mutableListOf<MobiLink>()
     private val tocLinks = mutableListOf<MobiLink>()
     private val navTargets = navigation.mapTo(mutableSetOf()) { it.key }
     private val css = StringBuilder()
-    val imageIds = mutableSetOf<Int>()
-    var coverImage: Int? = null
+    val imageIds = mutableSetOf<PartKey>()
+    val stylesheets = linkedSetOf<PartKey>()
+    var coverImage: PartKey? = null
     val firstHeading get() = headingList.firstOrNull()?.title
 
     private var nodes = 0
@@ -404,8 +360,16 @@ private class MobiSpine(
     private var contentsKey: String? = null
     private var haveContent = false
     private var idChars = 0
-    private var meaningful = false
+    private val content = ReadingContent()
     private var currentPart = 0
+    val alternatives = mutableMapOf<PartKey, String>()
+
+    fun drawing(root: Element, prefix: String, images: Map<PartKey, Resource>): String? {
+        var missing = 0
+        val svg = safeSvg(root, prefix, images, check) { missing++ }
+        if (svg != null && root.attr("aria-hidden") != "true") repeat(missing) { content.missing(null) }
+        return svg
+    }
 
     fun styles(text: String) {
         limit(css.length + text.length <= 256 * 1024)
@@ -416,7 +380,7 @@ private class MobiSpine(
 
     fun collectCssImageIds() {
         for (match in cssImageUrl.findAll(css)) {
-            match.groupValues[1].toIntOrNull()?.let { imageIds += it }
+            imageIds += match.partKey()
         }
     }
 
@@ -427,47 +391,50 @@ private class MobiSpine(
         if (uid < 0 || uid in documents) invalid()
         currentPart = uid
         val body = doc.selectFirst("body") ?: invalid()
-        documents[uid] = body
-        for (style in doc.getElementsByTag("style")) styles(style.data())
+        documents += uid
+        for (link in doc.getElementsByTag("link")) {
+            if (!link.attr("rel").equals("stylesheet", true)) continue
+            if (link.parents().any { it.normalName() in setOf("svg", "math") }) continue
+            stylesheet.matchEntire(link.attr("href").removePrefix("./"))?.let { stylesheets += it.partKey() }
+        }
+        for (style in doc.getElementsByTag("style")) {
+            if (style.parents().none { it.normalName() == "svg" || it.normalName() == "math" }) styles(style.data())
+        }
         val guide = doc.getElementsByTag("reference").firstOrNull { it.attr("type").equals("toc", true) }
         contentsKey = guide?.targetKey(uid)
         inContents = false
-        start(body)
+        start(nodes + 1)
         targets["$uid#"] = path(chapter)
         targets["$uid#0000000000"] = path(chapter)
         walk(body, 0, true)
     }
 
-    private fun start(element: Element) {
+    private fun start(ordinal: Int) {
         limit(++chapter <= 4096)
-        breaks[element] = chapter
+        breaks[ordinal] = chapter
         weight = 0
         haveContent = false
     }
 
-    private fun walk(node: Node, depth: Int, canSplit: Boolean) {
+    private val blockWrappers = mutableSetOf<Int>()
+
+    private fun walk(node: Node, depth: Int, canSplit: Boolean): Boolean {
         if (++nodes % 256 == 0) check()
         limit(depth <= 96 && nodes <= 400000)
         if (node is TextNode) {
             if (!node.isBlank) haveContent = true
             weight += node.wholeText.length * 4
-            return
+            return false
         }
-        if (node !is Element) return
+        if (node !is Element) return false
         val tag = node.normalName()
-        if (tag == "svg" && kf8) {
-            val uid = node.svgImageId()
-            if (uid != null) {
-                imageIds += uid
-                haveContent = true
-            } else if (node.getAllElements().any {
-                    it.normalName() in setOf("path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text")
-                }) {
-                haveContent = true
-            }
-            return
+        if (tag == "svg" || tag == "math") {
+            if (tag == "svg") node.collectRasters(imageIds)
+            haveContent = true
+            return false
         }
-        if (tag in skip) return
+        if (tag in skip) return false
+        val ordinal = nodes
         val level = if (tag in headingTags) tag[1].digitToInt() else 0
         val names = listOfNotNull(
             node.id().takeIf { it.isNotBlank() },
@@ -479,12 +446,12 @@ private class MobiSpine(
             level in 1..2 || keys.any { it in navTargets } ||
             (tag == "a" && keys.isNotEmpty() && node.nextElementSibling()?.normalName() in headingTags) ||
             (weight >= 1_500_000 && tag in blockTags)
-        )) start(node)
+        )) start(nodes)
         weight += 128
         if (keys.isNotEmpty() || level > 0) {
             val id = "a$nodes"
             val href = "${path(chapter)}#$id"
-            ids[node] = id
+            ids[nodes] = id
             for (key in keys) {
                 idChars += key.length
                 limit(key.length <= 1024 && idChars <= 2_000_000 && targets.size < 100000)
@@ -515,7 +482,15 @@ private class MobiSpine(
             haveContent = true
         }
         val childSplit = canSplit && tag in splitParents
-        for (i in 0 until node.childNodeSize()) walk(node.childNode(i), depth + 1, childSplit)
+        val outputTag = node.outputTag(null, null)
+        var hasBlockChild = false
+        for (i in 0 until node.childNodeSize()) {
+            if (walk(node.childNode(i), depth + 1, childSplit)) hasBlockChild = true
+        }
+        // Legacy wrappers can enclose whole sections. A fallback span can
+        // only hold phrasing content, so preserve these wrappers as divs.
+        if (hasBlockChild && outputTag == "span" && tag !in setOf("a", "img")) blockWrappers += ordinal
+        return hasBlockChild || outputTag in blockOutputTags || level > 0
     }
 
     fun toc(): List<Heading> {
@@ -526,61 +501,101 @@ private class MobiSpine(
             .ifEmpty { listOf(Heading(path(1), metadata.title)) }
     }
 
-    fun write(epub: EpubPackage, images: Map<Int, Resource>) {
-        val parents = mutableListOf<String>()
+    private data class Frame(val reopen: String, val end: String)
+
+    fun write(epub: EpubPackage, images: Map<PartKey, Resource>, parts: List<MobiPart>, replay: MarkupBudget) {
+        // The exact same immutable parts and parser settings yield the same
+        // preorder ordinals. The first pass retains no DOM nodes.
+        val expected = nodes
+        nodes = 0
+        val parents = mutableListOf<Frame>()
         var currentChapter = ""
         fun writeNode(node: Node) {
             if (++nodes % 256 == 0) check()
             if (node is TextNode) {
                 val value = node.wholeText.cleanText()
-                if (value.isNotBlank()) meaningful = true
-                epub.write(value.xml())
+                epub.write(content.text(value).xml())
                 return
             }
             if (node !is Element) return
-            if (kf8 && node.normalName() == "svg") {
-                val svgId = node.svgImageId()
-                if (svgId != null) {
-                    val image = images[svgId] ?: return
-                    meaningful = true
-                    epub.write("""<img src="${image.href}" alt=""/>""")
-                } else if (writeSafeInlineSvg(node, epub, check)) {
-                    meaningful = true
-                    if (currentChapter.isNotEmpty()) epub.markInlineSvgXhtml(currentChapter)
+            if (node.normalName() == "svg") {
+                val raster = images[node.bareRaster()]?.takeIf { it.mime != "image/svg+xml" }
+                if (raster != null) {
+                    epub.write("""<img src="${raster.href}" alt=""/>""")
+                    content.visual()
+                } else {
+                    val markup = drawing(node, "v$nodes", images)
+                    if (markup != null) {
+                        epub.write(markup)
+                        epub.markInlineSvgXhtml(currentChapter)
+                        content.visual()
+                    } else if (node.attr("aria-hidden") != "true") {
+                        val essential = node.attr("role") in setOf("img", "math") || node.closest("figure") != null
+                        epub.write(content.missing(node.svgAlternative(), essential).xml())
+                    }
+                }
+                return
+            }
+            if (node.normalName() == "math") {
+                if (writeMath(node, epub, check)) {
+                    epub.markMath(currentChapter)
+                    content.visual()
+                } else {
+                    val alt = node.attr("alttext").ifBlank {
+                        node.getElementsByTag("annotation").firstOrNull {
+                            it.attr("encoding") in setOf("application/x-tex", "text/plain")
+                        }?.text().orEmpty()
+                    }
+                    epub.write(content.missing(alt.cleanText(), essential = true).xml())
                 }
                 return
             }
             if (node.normalName() in skip) return
-            breaks[node]?.let { n ->
+            breaks[nodes]?.let { n ->
                 if (n > 1) {
-                    for (tag in parents.asReversed()) epub.write("</$tag>")
+                    for (frame in parents.asReversed()) epub.write(frame.end)
                     epub.endChapter()
                 }
                 epub.chapter(path(n), metadata.title, metadata.language)
                 currentChapter = path(n)
-                for (tag in parents) epub.write("<$tag>")
+                for (frame in parents) epub.write(frame.reopen)
             }
             val image = if (node.normalName() == "img") images[node.imageId()] else null
-            if (image != null) meaningful = true
+            if (image != null) content.visual()
             val target = if (node.normalName() == "a") targets[node.targetKey(currentPart)] else null
-            val tag = node.outputTag(image, target)
-            val attributes = node.outputAttributes(ids[node], image, target)
+            val tag = if (nodes in blockWrappers) "div" else node.outputTag(image, target)
+            val attributes = node.outputAttributes(ids[nodes], image, target)
             if (tag in emptyTags) {
                 epub.write("<$tag$attributes/>")
                 return
             }
             epub.write("<$tag$attributes>")
-            if (node.normalName() == "img") epub.write(node.attr("alt").cleanText().xml())
-            parents += tag
+            if (node.normalName() == "img") {
+                val alt = when {
+                    node.hasAttr("alt") -> node.attr("alt").cleanText()
+                    node.attr("aria-hidden") == "true" || node.attr("role") in setOf("presentation", "none") -> ""
+                    else -> alternatives[node.imageId()] ?: node.attr("aria-label").ifBlank { node.attr("title") }
+                        .cleanText().ifBlank { null }
+                }
+                val essential = node.attr("role") == "math" || (alt == null && node.closest("figure") != null)
+                epub.write(content.missing(alt, essential).xml())
+            } else if (node.normalName() in fallbackTags && !node.hasText() && node.selectFirst("img, svg, math") == null) {
+                val alt = node.attr("alt").ifBlank { node.attr("aria-label") }.ifBlank { node.attr("title") }
+                epub.write(content.missing(alt.cleanText().ifBlank { null }).xml())
+            }
+            val inherited = if (ids[nodes] == null) attributes else node.outputAttributes(null, image, target)
+            parents += Frame("<$tag$inherited>", "</$tag>")
             for (i in 0 until node.childNodeSize()) writeNode(node.childNode(i))
             parents.removeAt(parents.lastIndex)
             epub.write("</$tag>")
         }
-        for ((uid, body) in documents) {
-            currentPart = uid
+        for (part in parts) {
+            currentPart = part.spineId
+            val body = replay.parse(part.bytes).selectFirst("body") ?: invalid()
             writeNode(body)
         }
-        if (!meaningful) invalid()
+        if (nodes != expected) invalid()
+        content.finish()
         epub.endChapter()
     }
 }

@@ -47,6 +47,24 @@ The upstream library is copyright Bartek Fabiszewski and licensed under LGPL-3.0
 
 Only the isolated service loads `libkana_mobi.so`. A JNI call duplicates the read-only descriptor, owns its own stream and libmobi objects, copies reconstructed parts through synchronous byte-array callbacks, then frees the raw markup, book and stream. The caller owns its original descriptor. No native pointer is persisted. Callers must discard any partial callbacks when the final status is negative or the worker exits unexpectedly.
 
-The status is 0 for legacy, 1 for a hybrid's legacy rendition, 2 for a standalone KF8 extraction, -1 for invalid data, -2 for protected data, -3 for unsupported variants and -4 for resource limits. KF8 extraction is for internal compatibility validation only. The loader selects the legacy rendition before loading hybrid files. Both headers are checked before text extraction. Do not enable user-facing KF8 import until its separate normalization phase.
+The status is 0 for legacy, 1 for a hybrid's legacy rendition, 2 for a standalone KF8 extraction, -1 for invalid data, -2 for protected data, -3 for unsupported variants and -4 for resource limits. The loader selects the legacy rendition before loading hybrid files. Both headers are checked before text extraction.
 
 The native layer accepts regular files up to 96 MiB, a monotone Palm record directory with up to 32,768 records and an 8 MiB maximum record. It caps declared and reconstructed text at 16 MiB, individual emitted resources at 8 MiB, emitted parts at 2,048, total emitted data at 64 MiB and EXTH metadata at 1,024 headers and 1 MiB. A single metadata field may use up to 64 KiB. A single-worker cumulative allocation budget of 384 MiB covers direct malloc, calloc, realloc and strdup requests linked from the native target, including reallocations. This budget is separate from Java memory and indirect system allocations. The isolated process and its host timeout remain necessary.
+
+## Host normalization and recovery
+
+The wire type prefixes m, f and r distinguish reconstructed markup, flows and resources. Numeric IDs are local to their collection. The service owns one request at a time using a Binder token. Only the owning token can abort it. Host imports stream parts into a private unlinked scratch file, index one document at a time and replay the identical bytes in order to emit chapters. Never retain DOM handles across these passes. The preorder traversal must agree in both passes.
+
+Version 1 includes the original converter and the first correctness fixes. Version 2 introduces collection-aware references and staged replay. Increment ConversionVersion whenever generated publication bytes or locator semantics change. A version change alone never upgrades a healthy copy. A missing or damaged copy may be regenerated from the exact original. When the ZIP changes, only a matching ordered chapter fingerprint permits reusing native positions. Unproven positions are archived. Highlights may be matched by unique quote and context in the same spine slot and resource. Preserve all unmatched records.
+
+## Mandatory instrumentation fixtures
+
+NativeFixtures.kt in src/androidTest constructs original Palm databases from invented text and an inline single-pixel PNG also used by Kana's synthetic tests. No external publications are required. The legacy database has one or more plain PalmDOC records. Hybrid EXTH 121 points past a BOUNDARY record to a second header. Standalone KF8 uses an FDST with an SVG flow numbered 1 and a separate PNG resource numbered 1. Protected and truncated cases are derived in memory. These generators and MandatoryFormatTest are test-only and do not belong in main assets or the native source archive.
+
+Run from the repository root on a connected Android test device in PowerShell.
+
+~~~powershell
+.\gradlew.bat :book-formats:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.artemis.ebookreader.formats.MandatoryFormatTest,com.artemis.ebookreader.formats.MobiExtractionTest#parserProcessDeathDuringOutputIsRecoverable,com.artemis.ebookreader.formats.ConversionCorrectnessTest"
+~~~
+
+Require all selected methods to execute with zero skips. Missing generators break test compilation. The optional published corpus in build/mobi-fixtures remains separate. Record its skips independently. Repeat on API 24-28 and API 29 or newer, including rapid cancel and rebind.

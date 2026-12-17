@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
+import com.artemis.ebookreader.ui.repairMessage
 import com.artemis.ebookreader.data.library.displayName
 import com.artemis.ebookreader.data.library.matchesSearch
 import com.artemis.ebookreader.data.library.ShelfBook
@@ -126,7 +127,7 @@ internal fun HistoryScreen(
                                     name = book.book.displayName(nameMode) ?: stringResource(R.string.untitled_book),
                                     cover = library.cover(book.book.assetSha256),
                                     available = book.available,
-                                    section = when {
+                                    section = book.repairMessage()?.let { stringResource(it) } ?: when {
                                         book.isPdf -> book.pdfPageProgress()?.label()
                                         book.sourceLabel != null -> listOfNotNull(
                                             book.sourceLabel, book.section,

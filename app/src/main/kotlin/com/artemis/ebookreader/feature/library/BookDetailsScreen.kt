@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.artemis.ebookreader.ui.repairMessage
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.ShelfBook
 import com.artemis.ebookreader.data.library.displayName
@@ -146,9 +147,9 @@ internal fun BookDetailsScreen(
                         }
                         Text(progressLabel, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                     }
-                    if (!shelf.available) {
+                    shelf.repairMessage()?.let { message ->
                         Text(
-                            stringResource(R.string.file_missing_label),
+                            stringResource(message),
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,
                         )

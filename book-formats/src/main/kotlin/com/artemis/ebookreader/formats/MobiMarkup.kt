@@ -109,7 +109,7 @@ internal fun Element.outputAttributes(id: String?, image: Resource?, target: Str
             append(" src=\"${image.href}\" alt=\"${attr("alt").cleanText().xml()}\"")
         }
         if (classes.isNotEmpty()) append(" class=\"${classes.joinToString(" ")}\"")
-        if (style.isNotEmpty()) append(" style=\"$style\"")
+        if (style.isNotEmpty()) append(" style=\"${style.xml()}\"")
         val lang = attr("lang").ifBlank { attr("xml:lang") }
         if (lang.length <= 64 && languageTag.matches(lang)) append(" xml:lang=\"$lang\"")
         val dir = attr("dir")

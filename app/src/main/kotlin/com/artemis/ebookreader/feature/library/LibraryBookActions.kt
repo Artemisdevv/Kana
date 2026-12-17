@@ -76,7 +76,7 @@ internal fun BookActionAnchor(
         content { if (!selectionMode) expanded = true }
         DropdownMenu(expanded = expanded && !selectionMode, onDismissRequest = { expanded = false }) {
             for (action in LibraryBookAction.entries) {
-                if (action == LibraryBookAction.Share && (!book.available || book.sourceLabel == null)) continue
+                if (action == LibraryBookAction.Share && (!book.originalAvailable || book.sourceLabel == null)) continue
                 if (action == LibraryBookAction.Delete) HorizontalDivider()
                 val destructive = action == LibraryBookAction.Delete
                 val tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
@@ -90,7 +90,7 @@ internal fun BookActionAnchor(
                         onAction(book, action)
                     },
                     leadingIcon = { Icon(painterResource(action.icon), contentDescription = null, tint = tint) },
-                    enabled = (action != LibraryBookAction.Select && action != LibraryBookAction.Export) || book.available,
+                    enabled = (action != LibraryBookAction.Select && action != LibraryBookAction.Export) || book.originalAvailable,
                 )
             }
         }
