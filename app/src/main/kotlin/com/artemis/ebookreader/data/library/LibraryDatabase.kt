@@ -1,5 +1,7 @@
 package com.artemis.ebookreader.data.library
 
+import com.artemis.ebookreader.data.backup.Category
+import com.artemis.ebookreader.data.backup.RestorePlan
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.AutoMigration
@@ -152,16 +154,115 @@ private const val ShelfColumns = """
 """
 private const val HistoryOrder = " ORDER BY s.lastReadAt DESC, b.bookId ASC"
 
+internal data class BackupRows(
+    val books: List<Book> = emptyList(),
+    val assets: List<ImportedFile> = emptyList(),
+    val states: List<ReadingState> = emptyList(),
+    val unresolved: List<UnresolvedPosition> = emptyList(),
+    val external: List<ExternalPdfReading> = emptyList(),
+    val bookmarks: List<Bookmark> = emptyList(),
+    val highlights: List<Highlight> = emptyList(),
+)
+
 @Dao
 internal abstract class LibraryDao {
-    @Query("SELECT * FROM external_pdf_history ORDER BY lastReadAt DESC, uri")
+    @Query("SELECT * FROM reading_state")
+    abstract suspend fun backupStates(): List<ReadingState>
+
+    @Query("SELECT * FROM unresolved_positions")
+    abstract suspend fun backupUnresolved(): List<UnresolvedPosition>
+
+    @Query("SELECT * FROM external_pdf_history WHERE uri LIKE 'kana-detached:%' ORDER BY lastReadAt DESC")
+    abstract fun detachedPdfs(): Flow<List<ExternalPdfReading>>
+
+    @Query("SELECT * FROM external_pdf_history")
+    abstract suspend fun backupExternal(): List<ExternalPdfReading>
+
+    @Query("SELECT * FROM bookmarks")
+    abstract suspend fun backupBookmarks(): List<Bookmark>
+
+    @Query("SELECT * FROM highlights")
+    abstract suspend fun backupHighlights(): List<Highlight>
+
+    @Transaction
+    open suspend fun backupRows(progress: Boolean, history: Boolean, bookmarks: Boolean, highlights: Boolean) =
+        BackupRows(
+            catalogBooks(), files(),
+            if (progress || history) backupStates() else emptyList(),
+            if (progress || history) backupUnresolved() else emptyList(),
+            if (history) backupExternal() else emptyList(),
+            if (bookmarks) backupBookmarks() else emptyList(),
+            if (highlights) backupHighlights() else emptyList(),
+        )
+
+    @Update
+    abstract suspend fun updateRestoredBook(book: Book)
+
+    @Query("DELETE FROM bookmarks WHERE bookId = :id")
+    abstract suspend fun clearBookmarks(id: String)
+
+    @Query("DELETE FROM highlights WHERE bookId = :id")
+    abstract suspend fun clearHighlights(id: String)
+
+    @Query("DELETE FROM unresolved_positions WHERE bookId = :id")
+    abstract suspend fun clearArchivedPositions(id: String)
+
+    @Query("DELETE FROM external_pdf_history WHERE uri LIKE 'kana-detached:%'")
+    abstract suspend fun clearDetachedHistory()
+
+    @Transaction
+    open suspend fun applyRestore(plan: RestorePlan, selected: Set<Category>, decide: (BackupRows) -> Unit) {
+        val progress = Category.PROGRESS in selected
+        val history = Category.HISTORY in selected
+        val current = backupRows(progress, history, Category.BOOKMARKS in selected, Category.HIGHLIGHTS in selected)
+        check(current == plan.before) { "Library changed during restore. Inspect again." }
+        val changes = plan.changes
+        val existingFiles = current.assets.mapTo(hashSetOf()) { it.sha256 }
+        val existingBooks = current.books.mapTo(hashSetOf()) { it.bookId }
+        for (row in changes.assets) if (row.sha256 in existingFiles) updateFile(row) else insertFile(row)
+        for (row in changes.books) if (row.bookId in existingBooks) updateRestoredBook(row) else insertBook(row)
+        for (id in plan.scope) {
+            if (Category.BOOKMARKS in plan.replace) clearBookmarks(id)
+            if (Category.HIGHLIGHTS in plan.replace) clearHighlights(id)
+        }
+        if (Category.HISTORY in plan.replace) clearDetachedHistory()
+        for (row in changes.external) saveExternalPdfReading(row)
+        for (row in changes.states) {
+            insertReadingState(row)
+            updateReadingState(row)
+        }
+        if (progress || history) {
+            val previous = current.unresolved.filter { it.previous.bookId in plan.scope }.map { it.copy(id = 0) }
+            if (previous != changes.unresolved) {
+                for (id in plan.scope) clearArchivedPositions(id)
+                for (row in changes.unresolved) preservePosition(row)
+            }
+        }
+        for (row in changes.bookmarks) check(insertBookmark(row) != -1L)
+        for (row in changes.highlights) check(insertHighlight(row) != -1L)
+        // No external visibility until the durable decision and publication renames succeed.
+        decide(backupRows(progress, history, Category.BOOKMARKS in selected, Category.HIGHLIGHTS in selected))
+    }
+
+    @Query("SELECT * FROM external_pdf_history WHERE uri NOT LIKE 'kana-detached:%' ORDER BY lastReadAt DESC, uri")
     abstract fun externalPdfHistory(): Flow<List<ExternalPdfReading>>
 
-    @Query("SELECT * FROM external_pdf_history WHERE uri = :uri")
+    // The linked key contains one fixed-width SHA-256 followed by the exact local URI.
+    @Query("SELECT * FROM external_pdf_history WHERE uri = :uri OR " +
+        "(uri LIKE 'kana-linked:%' AND substr(uri, length('kana-linked:') + 66) = :uri)")
     abstract suspend fun externalPdfReading(uri: String): ExternalPdfReading?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun saveExternalPdfReading(reading: ExternalPdfReading)
+
+    @Transaction
+    open suspend fun linkExternalPdf(detached: ExternalPdfReading, location: String, ownsGrant: Boolean) {
+        require(detached.uri.startsWith(DetachedPrefix) && location.startsWith("content://"))
+        val digest = requireNotNull(detached.contentIdentity)
+        check(externalPdfReading(detached.uri) == detached && externalPdfReading(location) == null)
+        saveExternalPdfReading(detached.copy(uri = "$LinkedPrefix$digest:$location", ownsReadGrant = ownsGrant))
+        deleteExternalPdfReading(detached.uri)
+    }
 
     @Query("DELETE FROM external_pdf_history WHERE uri = :uri")
     abstract suspend fun deleteExternalPdfReading(uri: String)

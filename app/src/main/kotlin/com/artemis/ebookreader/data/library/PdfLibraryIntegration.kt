@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import com.artemis.ebookreader.data.storage.copyAndHash
 import com.artemis.ebookreader.data.storage.suggestedExportName
 import com.artemis.ebookreader.pdf.PdfiumDocumentOpener
+import com.artemis.ebookreader.pdf.reader.GuardedPdfSession
 import com.artemis.ebookreader.pdf.reader.PdfLibraryAddition
 import com.artemis.ebookreader.pdf.reader.PdfReaderHost
 import com.artemis.ebookreader.pdf.reader.PdfReaderPreferences
@@ -33,7 +34,11 @@ internal fun PdfReadingPosition.encodePdfPosition(): String =
     if (currentPageIndex == page) "pdf:1:$page:$x:$y:$zoom"
     else "pdf:2:$page:$x:$y:$zoom:$currentPageIndex"
 
-internal fun decodePdfPosition(value: String?): PdfReadingPosition? {
+internal fun decodePdfPosition(value: String?) = decodePosition(value, strict = false)
+
+internal fun decodeArchivePdfPosition(value: String?) = decodePosition(value, strict = true)
+
+private fun decodePosition(value: String?, strict: Boolean): PdfReadingPosition? {
     val parts = value?.split(':', limit = 7) ?: return null
     if (parts.firstOrNull() != "pdf") return null
     val hasCurrentPage = when (parts.getOrNull(1)) {
@@ -46,7 +51,8 @@ internal fun decodePdfPosition(value: String?): PdfReadingPosition? {
     val x = parts[3].toFloatOrNull()?.takeIf { it in 0f..1f } ?: return null
     val y = parts[4].toFloatOrNull()?.takeIf { it in 0f..1f } ?: return null
     val zoom = parts[5].toFloatOrNull()?.takeIf { it in 0.8f..4f } ?: return null
-    val currentPage = if (hasCurrentPage) parts[6].toIntOrNull()?.takeIf { it >= 0 } ?: page else page
+    val currentPage = if (!hasCurrentPage) page else
+        parts[6].toIntOrNull()?.takeIf { it >= 0 } ?: if (strict) return null else page
     return PdfReadingPosition(page, x, y, zoom, currentPage)
 }
 
@@ -67,6 +73,13 @@ internal fun pdfPageProgress(checkpoint: String?, pageCount: Int?): PdfPageProgr
 
 class PdfShareProvider : FileProvider()
 
+internal enum class PdfLinkResult(val message: String) {
+    Linked("PDF linked. Open it from History to resume."),
+    Disabled("Enable External PDF history in PDF preferences before linking."),
+    Conflict("This PDF already has local history. Both positions were kept."),
+    Failed("Could not verify or retain access to this PDF. Choose the original file. The saved position was kept.")
+}
+
 internal class PdfLibraryIntegration(
     private val context: Context,
     private val library: LibraryRepository,
@@ -78,27 +91,64 @@ internal class PdfLibraryIntegration(
     private val historyGate = Mutex()
     private val historyGenerations = mutableMapOf<Uri, Long>()
 
-    override suspend fun pdfReadingSession(bookId: String?, uri: Uri): PdfReadingSession? {
-        if (bookId != null) return importedSession(bookId)
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT && uri.scheme != ContentResolver.SCHEME_FILE) return null
-        return historyGate.withLock {
-            val saved = if (preferences.externalHistory) dao.externalPdfReading(uri.toString()) else null
-            val generation = historyGenerations[uri]
-            session(decodePdfPosition(saved?.checkpoint)) { position, pageCount, title, time, opened ->
-                historyGate.withLock {
-                    if (preferences.externalHistory && historyGenerations[uri] == generation) {
-                        saveExternal(uri, position, pageCount, title, time, opened)
+    suspend fun relink(key: String, uri: Uri): PdfLinkResult = withContext(Dispatchers.IO) {
+        if (!preferences.externalHistory) return@withContext PdfLinkResult.Disabled
+        if (!key.startsWith(DetachedPrefix) || uri.scheme != "content" || uri.authority.isNullOrBlank())
+            return@withContext PdfLinkResult.Failed
+        val detached = dao.externalPdfReading(key) ?: return@withContext PdfLinkResult.Failed
+        val location = uri.toString()
+        if (!detached.matchesDocument({ context.openExternalSource(location) }, { coroutineContext.ensureActive() }))
+            return@withContext PdfLinkResult.Failed
+        historyGate.withLock {
+            if (!preferences.externalHistory) return@withLock PdfLinkResult.Disabled
+            if (dao.externalPdfReading(location) != null) return@withLock PdfLinkResult.Conflict
+            coroutineContext.ensureActive()
+            withContext(NonCancellable) commit@{
+                val owned = retainReadGrant(uri, false)
+                if (!owned && resolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission })
+                    return@commit PdfLinkResult.Failed
+                try {
+                    library.mutations.mutate { dao.linkExternalPdf(detached, location, owned) }
+                    historyGenerations[uri] = System.nanoTime()
+                    PdfLinkResult.Linked
+                } catch (failure: Exception) {
+                    if (owned) runCatching {
+                        resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
+                    throw failure
                 }
             }
         }
     }
 
+    override suspend fun pdfReadingSession(bookId: String?, uri: Uri): PdfReadingSession? {
+        if (bookId != null) return importedSession(bookId)
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT && uri.scheme != ContentResolver.SCHEME_FILE) return null
+        return historyGate.withLock {
+            val saved = if (preferences.externalHistory) dao.externalPdfReading(uri.toString()) else null
+            val linked = saved?.uri?.startsWith(LinkedPrefix) == true
+            if (linked && saved.contentIdentity == null) return@withLock null
+            val generation = historyGenerations[uri]
+            val reading = session(decodePdfPosition(saved?.checkpoint)) { position, pageCount, title, time, opened ->
+                historyGate.withLock {
+                    if (preferences.externalHistory && historyGenerations[uri] == generation) {
+                        saveExternal(uri, position, pageCount, title, time, opened, saved?.contentIdentity)
+                    }
+                }
+            }
+            // The render worker verifies the exact descriptor on every open.
+            if (linked) GuardedPdfSession(reading, expectedDigest = saved.contentIdentity) else reading
+        }
+    }
+
     private suspend fun importedSession(bookId: String): PdfReadingSession? {
         val (position, generation) = library.pdfCheckpoint(bookId) ?: return null
-        return session(position) { checkpoint, _, _, time, opened ->
+        val reading = session(position) { checkpoint, _, _, time, opened ->
             library.recordPdfReading(bookId, generation, opened, checkpoint, time)
         }
+        return GuardedPdfSession(reading, generation, awaitInvalidation = {
+            library.awaitStaleSession(bookId, generation)
+        })
     }
 
     override suspend fun isPdfInLibrary(uri: Uri): Boolean = withContext(Dispatchers.IO) {
@@ -119,16 +169,25 @@ internal class PdfLibraryIntegration(
             library.recordPdfReading(bookId, generation, true, position, System.currentTimeMillis())
             val session = importedSession(bookId) ?: throw BookFailure(BookProblem.Missing)
             val (libraryUri, _) = library.importedPdf(bookId)
-            removeExternalReading(uri)
+            removeExternalReading(uri, imported.book.assetSha256)
             PdfLibraryAddition(bookId, libraryUri, session, imported.result == ImportResult.Duplicate)
         }
     }
 
-    suspend fun removeExternalReading(uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun removeExternalReading(uri: Uri) = removeExternalReading(uri, null)
+
+    private suspend fun removeExternalReading(uri: Uri, importedDigest: String?) = withContext(Dispatchers.IO) {
         historyGate.withLock {
-            val previous = dao.externalPdfReading(uri.toString())
-            historyGenerations[uri] = System.nanoTime()
-            dao.deleteExternalPdfReading(uri.toString())
+            val previous = library.mutations.mutate {
+                val row = dao.externalPdfReading(uri.toString())
+                // Only an explicit removal may discard a link to different bytes. The provider
+                // can change between rendering and import, so use the digest of the staged copy.
+                if (importedDigest != null && row?.uri?.startsWith(LinkedPrefix) == true &&
+                    row.contentIdentity != importedDigest) return@mutate null
+                historyGenerations[uri] = System.nanoTime()
+                if (row != null) dao.deleteExternalPdfReading(row.uri)
+                row
+            }
             if (previous?.ownsReadGrant == true) {
                 try {
                     resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -141,15 +200,21 @@ internal class PdfLibraryIntegration(
 
     private suspend fun saveExternal(
         uri: Uri, position: PdfReadingPosition, pageCount: Int, title: String, time: Long, opened: Boolean,
+        verifiedIdentity: String?,
     ) = withContext(Dispatchers.IO) {
         val key = uri.toString()
         val previous = dao.externalPdfReading(key)
+        // History can be switched on after opening. Such a session never verified a link.
+        if (previous != null && !previous.acceptsSession(verifiedIdentity)) return@withContext
+        if (previous == null && verifiedIdentity != null) return@withContext
         if (previous != null && previous.lastReadAt > time) return@withContext
         val owned = previous?.ownsReadGrant == true
-        val ownsGrant = if (uri.scheme == ContentResolver.SCHEME_CONTENT && (opened || previous == null)) {
-            retainReadGrant(uri, owned)
-        } else owned
-        dao.saveExternalPdfReading(ExternalPdfReading(key, title, time, position.encodePdfPosition(), pageCount, ownsGrant))
+        library.mutations.mutate {
+            val ownsGrant = if (uri.scheme == ContentResolver.SCHEME_CONTENT && (opened || previous == null)) {
+                retainReadGrant(uri, owned)
+            } else owned
+            dao.saveExternalPdfReading(ExternalPdfReading(previous?.uri ?: key, title, time, position.encodePdfPosition(), pageCount, ownsGrant))
+        }
     }
 
     private fun retainReadGrant(uri: Uri, alreadyOwned: Boolean): Boolean {

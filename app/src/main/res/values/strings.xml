@@ -21,7 +21,7 @@
     <string name="settings_licenses">Open-source licenses</string>
     <string name="settings_appearance_summary">Themes, colors and display mode</string>
     <string name="settings_reading_summary">Typography, layout and reader behavior</string>
-    <string name="reader_font_family_summary">Choose a typeface for EPUB, FB2, MOBI and AZW3 text.</string>
+    <string name="reader_font_family_summary">Choose a typeface for ebook text.</string>
     <string name="settings_library_summary">Display names, sorting and layout</string>
     <string name="settings_storage_summary">Manage books and cached data</string>
     <string name="settings_about_summary">App information, links and licenses</string>
@@ -66,7 +66,7 @@
     <string name="settings_license_unavailable">No browser is available to open this license.</string>
     <string name="settings_license_read_failed">The bundled license could not be opened.</string>
     <string name="settings_reset_group">Reset</string>
-    <string name="settings_reset_summary">Restore the default reading preferences</string>
+    <string name="settings_reset_summary">Restore the default ebook preferences</string>
     <string name="home_empty_title">Nothing to resume yet</string>
     <string name="home_empty_body">Your recently read books will appear here.</string>
     <string name="library_empty_title">Your library is empty</string>
@@ -125,7 +125,7 @@
     <string name="history_empty_title">No reading history yet</string>
     <string name="history_empty_body">Books you open will appear here, with the most recent first.</string>
     <string name="reading_preferences">Reading preferences</string>
-    <string name="settings_epub_preferences">EPUB, FB2, MOBI and AZW3 preferences</string>
+    <string name="settings_epub_preferences">Ebook preferences</string>
     <string name="settings_pdf_preferences">PDF preferences</string>
     <string name="settings_pdf_summary">Reading mode, zoom and reader behavior</string>
     <string name="settings_pdf_fullscreen">Fullscreen reading</string>
@@ -170,7 +170,7 @@
     <string name="reader_default_mode">Default</string>
     <string name="reader_custom_mode">Custom</string>
     <string name="reader_restore_publisher_formatting">Restore publisher formatting</string>
-    <string name="reader_restore_publisher_formatting_hint">Reset typography and formatting choices while keeping other reading preferences.</string>
+    <string name="reader_restore_publisher_formatting_hint">Reset typography and formatting choices while keeping other ebook preferences.</string>
     <string name="reader_reading_mode">Reading mode</string>
     <string name="reader_paginated">Paginated</string>
     <string name="reader_continuous">Continuous scrolling</string>
@@ -274,5 +274,17 @@
     <string name="reading_copy_missing">Reading copy unavailable. Export the original and import it again to repair.</string>
     <string name="original_copy_missing">Original unavailable. You can keep reading. Import the original again to repair.</string>
     <string name="reading_data_unresolved">Some positions or annotations could not be restored. Kana kept the original records.</string>
+    <string name="backup_summary">Save or restore books and reading data</string>
+    <string name="backup_group">Backup</string>
+    <string name="restore_group">Restore</string>
+    <string name="backup_info">Information</string>
+    <string name="backup_config">Create backup</string>
+    <string name="backup_categories">Include in backup</string>
+    <string name="restore_categories">Restore categories</string>
+    <string name="restore_mode">Restore mode</string>
+    <string name="restore_verified">Verified backup</string>
+    <string name="restore_confirm">Confirm restoration</string>
+    <string name="backup_advanced">Advanced options</string>
+    <string name="backup_external">External PDFs</string>
 </resources>
 

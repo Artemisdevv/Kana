@@ -90,8 +90,9 @@ internal data class RepairPlan(
 
 internal suspend fun LibraryDao.planRepair(
     id: String, old: ImportedFile, replacement: ImportedFile, proof: ReadingProof, output: File, check: () -> Unit,
+    trustPreviousSpine: Boolean = true,
 ): RepairPlan {
-    val identicalOrder = old.spineHash != null && old.spineHash == replacement.spineHash
+    val identicalOrder = trustPreviousSpine && old.spineHash != null && old.spineHash == replacement.spineHash
     fun migrate(json: String?, index: Int? = null): String? {
         if (!identicalOrder) return null
         val saved = SavedLocation.decode(json, old.sha256) ?: return null

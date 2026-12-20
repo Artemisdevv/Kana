@@ -137,7 +137,20 @@ class PdfReaderActivity : ComponentActivity() {
     private val pdfPreferences by lazy { PdfReaderPreferences(this) }
     private val host get() = application as? PdfReaderHost
     private var bookId by mutableStateOf<String?>(null)
+    private var sessionObserver: kotlinx.coroutines.Job? = null
     private var readingSession: PdfReadingSession? = null
+        set(value) {
+            field = value
+            sessionObserver?.cancel()
+            val await = (value as? GuardedPdfSession)?.awaitInvalidation ?: return
+            sessionObserver = lifecycleScope.launch {
+                await()
+                if (readingSession === value && !isFinishing) {
+                    showMessage("Reading progress changed. Reopen the PDF to resume.")
+                    finish()
+                }
+            }
+        }
     private var addingToLibrary by mutableStateOf(false)
     private var checkpointScheduled = false
     private val saveCheckpoint = Runnable {
@@ -333,7 +346,9 @@ class PdfReaderActivity : ComponentActivity() {
                         android.util.Log.w("PdfReader", "Could not load PDF checkpoint", error)
                     }
                 }
-                val anchor = savedAnchor.takeIf { savedUri == uri } ?: readingSession?.position?.let {
+                val guard = readingSession as? GuardedPdfSession
+                val sameSession = savedInstanceState?.getString(STATE_SESSION) == sessionKey(guard)
+                val anchor = savedAnchor.takeIf { savedUri == uri && sameSession } ?: readingSession?.position?.let {
                     ReadingAnchor(it.page, it.x, it.y, it.zoom)
                 }
                 lifecycle.withStarted {
@@ -957,8 +972,19 @@ class PdfReaderActivity : ComponentActivity() {
         lastRange = IntRange.EMPTY
         pages.resetZoom()
         pages.scrollToPosition(0)
-        coordinator.open(uri, resolvedTitle, externalDocument) { result ->
+        val guard = readingSession as? GuardedPdfSession
+        guard?.beginOpen()
+        coordinator.open(uri, resolvedTitle, externalDocument, guard?.expectedDigest != null) { result ->
             result.onSuccess { opened ->
+                if (guard?.expectedDigest != null) {
+                    if (!guard.opened(opened.digest)) {
+                        pendingAnchor = null
+                        stoppedAnchor = null
+                        showMessage("PDF identity could not be verified. Saved progress was kept separate.")
+                    } else if (pendingAnchor == null) {
+                        pendingAnchor = guard.position?.let { ReadingAnchor(it.page, it.x, it.y, it.zoom) }
+                    }
+                }
                 android.util.Log.i("PdfReader", "opened pages=${opened.sizes.size} elapsedMs=${opened.elapsedMs}")
                 documentTitle = opened.title
                 resolvedTitle = opened.title
@@ -1430,7 +1456,7 @@ class PdfReaderActivity : ComponentActivity() {
         persistCheckpoint()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (externalDocument && currentUri != null && !isFinishing) {
-            stoppedAnchor = currentReadingAnchor()
+            stoppedAnchor = currentReadingAnchor().takeIf { (readingSession as? GuardedPdfSession)?.verified != false }
             needsReopen = true
             main.removeCallbacks(searchDebounce)
             cancelAnchorRestore()
@@ -1546,9 +1572,13 @@ class PdfReaderActivity : ComponentActivity() {
 
     private fun showMessage(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
+    private fun sessionKey(guard: GuardedPdfSession?) =
+        "$readerProcess:${guard?.generation}:${guard?.expectedDigest}"
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(EXTRA_BOOK_ID, bookId)
+        outState.putString(STATE_SESSION, sessionKey(readingSession as? GuardedPdfSession))
         outState.putParcelable(STATE_URI, currentUri)
         outState.putString(STATE_TITLE, resolvedTitle)
         outState.putString(STATE_QUERY, searchQuery)
@@ -1558,7 +1588,7 @@ class PdfReaderActivity : ComponentActivity() {
         outState.putBoolean(STATE_KEEP_AWAKE, keepAwake)
         outState.putBoolean(STATE_PAGINATED, readingMode == ReadingMode.PAGINATED)
         val anchor = currentReadingAnchor()
-        if (anchor != null) {
+        if (anchor != null && (readingSession as? GuardedPdfSession)?.verified != false) {
             outState.putInt(STATE_PAGE, anchor.page)
             outState.putFloat(STATE_FRACTION_X, anchor.fractionX)
             outState.putFloat(STATE_FRACTION_Y, anchor.fractionY)
@@ -1705,6 +1735,8 @@ class PdfReaderActivity : ComponentActivity() {
         private const val STATE_CONTROLS_VISIBLE = "pdf_controls_visible"
         private const val STATE_KEEP_AWAKE = "pdf_keep_awake"
         private const val STATE_PAGINATED = "pdf_paginated"
+        private val readerProcess = java.util.UUID.randomUUID().toString()
+        private const val STATE_SESSION = "pdf_session"
         private const val STATE_PAGE = "pdf_page"
         private const val STATE_FRACTION_X = "pdf_fraction_x"
         private const val STATE_FRACTION_Y = "pdf_fraction_y"

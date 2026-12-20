@@ -35,17 +35,29 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderThemeHost {
+internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderThemeHost,
+    com.artemis.ebookreader.pdf.reader.PdfPreferenceWriteHost {
+    override fun editPdfPreferences(action: () -> Unit) = library.mutations.pdfEdit(action)
+
+    // Recovery alone uses the underlying preferences store directly.
+    private val settingsStore by lazy { library.mutations.protect(readerAppearanceStore) }
+    val archives by lazy { Archives(this) }
+    val ready = MutableStateFlow<Boolean?>(null)
+    suspend fun awaitLibrary() {
+        check(ready.first { it != null } == true)
+    }
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val readerAppearance by lazy { ReaderAppearanceSettings(readerAppearanceStore, scope) }
-    val appAppearance by lazy { ApplicationThemeSettings(readerAppearanceStore, scope) }
-    val libraryLayout by lazy { LibraryLayoutSettings(readerAppearanceStore, scope) }
+    val readerAppearance by lazy { ReaderAppearanceSettings(settingsStore, scope) }
+    val appAppearance by lazy { ApplicationThemeSettings(settingsStore, scope) }
+    val libraryLayout by lazy { LibraryLayoutSettings(settingsStore, scope) }
     val offlineDictionary by lazy { OfflineDictionary(this) }
-    val dictionarySettings by lazy { DictionarySettings(readerAppearanceStore, scope) }
+    val dictionarySettings by lazy { DictionarySettings(settingsStore, scope) }
     private val startedReaders = mutableSetOf<ReaderActivity>()
     private val mutableReaderActive = MutableStateFlow(false)
     val readerActive = mutableReaderActive.asStateFlow()
@@ -53,14 +65,14 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
         val packages = AndroidUpdatePackageInfo(this)
         val http = GithubUpdateHttp()
         val files = UpdateFiles(File(filesDir, UpdateFiles.directoryName), packages, http)
-        UpdateController(UpdateSettings(readerAppearanceStore), packages, GithubReleases(http), files, scope) { error ->
+        UpdateController(UpdateSettings(settingsStore), packages, GithubReleases(http), files, scope) { error ->
             Log.w("KanaUpdater", "Release check failed", error)
         }
     }
     private val database by lazy {
         Room.databaseBuilder(this, LibraryDatabase::class.java, LibraryDatabaseName).build()
     }
-    val library by lazy { LibraryRepository(this, database.libraryDao()) }
+    val library by lazy { LibraryRepository(this, database.libraryDao(), database = database) }
     val paginationCache by lazy { database.paginationCacheDao() }
     private val pdfLibrary by lazy { PdfLibraryIntegration(this, library, database.libraryDao(), scope) }
 
@@ -73,11 +85,15 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
         }
     }
 
-    override suspend fun pdfReadingSession(bookId: String?, uri: Uri) = pdfLibrary.pdfReadingSession(bookId, uri)
-    override suspend fun isPdfInLibrary(uri: Uri) = pdfLibrary.isPdfInLibrary(uri)
+    override suspend fun pdfReadingSession(bookId: String?, uri: Uri) = if (ready.first { it != null } == true) pdfLibrary.pdfReadingSession(bookId, uri) else null
+    override suspend fun isPdfInLibrary(uri: Uri) = ready.first { it != null } == true && pdfLibrary.isPdfInLibrary(uri)
     override suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int) =
-        pdfLibrary.addPdfToLibrary(uri, position, pageCount)
+        run { awaitLibrary(); pdfLibrary.addPdfToLibrary(uri, position, pageCount) }
     override suspend fun pdfShareUri(uri: Uri, title: String) = pdfLibrary.pdfShareUri(uri, title)
+    suspend fun relinkExternalPdf(key: String, uri: Uri): String {
+        awaitLibrary()
+        return pdfLibrary.relink(key, uri).message
+    }
     suspend fun removeExternalPdfReading(uri: Uri) = pdfLibrary.removeExternalReading(uri)
 
     override fun onCreate() {
@@ -95,13 +111,24 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
         }
         if (process != null && process != packageName) return
         readerAppearance
-        scope.launch(Dispatchers.Main) { updates.startAutomaticCheck() }
+
         scope.launch {
             try {
-                library.recover()
+                archives.startup()
+                ready.value = true
+                scope.launch { updates.startAutomaticCheck() }
+                // The ordinary library audit can hash every conversion. Keep it off the startup path.
+                try {
+                    library.recover()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.e("EBookReader", "Library audit failed", error)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                ready.value = false
                 Log.e("EBookReader", "Library recovery failed", error)
             }
         }

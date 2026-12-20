@@ -9,6 +9,7 @@ import android.os.CancellationSignal
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.LruCache
+import com.artemis.ebookreader.pdf.PdfInput
 import com.artemis.ebookreader.pdf.PdfDocumentSession
 import com.artemis.ebookreader.pdf.PdfPageSize
 import com.artemis.ebookreader.pdf.PdfiumDocumentOpener
@@ -21,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** One PDFium worker, viewport-prioritized requests and a shared byte budget for pages and tiles. */
 internal class PdfRenderCoordinator(context: Context) {
-    data class OpenResult(val sizes: List<PdfPageSize>, val elapsedMs: Long, val title: String)
+    data class OpenResult(val sizes: List<PdfPageSize>, val elapsedMs: Long, val title: String, val digest: String? = null)
     data class SearchUpdate(
         val page: Int,
         val matches: List<List<android.graphics.RectF>>,
@@ -69,7 +70,7 @@ internal class PdfRenderCoordinator(context: Context) {
     @Volatile private var openPageCount = 0
     private var pendingOpen: CancellationSignal? = null
     private var renders = 0L
-    fun open(uri: Uri, title: String?, external: Boolean, callback: (Result<OpenResult>) -> Unit) {
+    fun open(uri: Uri, title: String?, external: Boolean, fingerprint: Boolean = false, callback: (Result<OpenResult>) -> Unit) {
         val requestGeneration = invalidateDocument()
         val signal = CancellationSignal()
         pendingOpen = signal
@@ -78,7 +79,8 @@ internal class PdfRenderCoordinator(context: Context) {
             val started = System.nanoTime()
             val result = runCatching {
                 closeSession()
-                val opened = PdfiumDocumentOpener().open(appContext, uri, external, signal)
+                val open = { PdfiumDocumentOpener().open(appContext, uri, external, signal) }
+                val (opened, digest) = if (fingerprint) PdfInput.observeDigest(signal, open) else open() to null
                 try {
                     val sizes = opened.pageSizes()
                     signal.throwIfCanceled()
@@ -88,7 +90,7 @@ internal class PdfRenderCoordinator(context: Context) {
                     session = opened
                     openPageCount = sizes.size
                     renders = 0
-                    OpenResult(sizes, elapsedMs, displayName)
+                    OpenResult(sizes, elapsedMs, displayName, digest)
                 } catch (error: Throwable) {
                     opened.close()
                     throw error

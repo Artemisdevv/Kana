@@ -497,6 +497,7 @@ internal class ReaderActivity : FragmentActivity() {
         }
         lifecycleScope.launch {
             try {
+                app.awaitLibrary()
                 val appearanceUpdates = app.readerAppearance.appearance.filterNotNull()
                 appearance = appearanceUpdates.first()
                 fullscreen = appearance.fullscreen
@@ -545,6 +546,14 @@ internal class ReaderActivity : FragmentActivity() {
                 }
                 val book = app.library.openBook(bookId)
                 opened = book
+                launch {
+                    app.library.awaitStaleSession(bookId, book.readingGeneration)
+                    if (!isFinishing && opened === book) {
+                        android.widget.Toast.makeText(this@ReaderActivity,
+                            "Reading progress changed. Reopen the book to resume.", android.widget.Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                }
                 savedInstanceState?.getBundle(NoteEditorState)?.let { state ->
                     val locator = runCatching { Locator.fromJSON(JSONObject(state.getString("locator").orEmpty())) }.getOrNull()
                     if (locator != null) {
@@ -586,7 +595,8 @@ internal class ReaderActivity : FragmentActivity() {
                 val stored = book.readingState
                 val savedGeneration = savedInstanceState?.takeIf { it.containsKey(ReadingGeneration) }?.getLong(ReadingGeneration)
                 val inMemory = savedInstanceState?.getString(Location)
-                    ?.takeIf { savedGeneration == book.readingGeneration }
+                    ?.takeIf { savedInstanceState.getString("readerProcess") == readerProcess &&
+                        savedGeneration == book.readingGeneration }
                     ?.takeIf { savedInstanceState.getLong(LocationTime) >= (stored?.positionUpdatedAt ?: 0) }
                     ?.let { SavedLocation.decode(it, book.book.assetSha256) }
                 val checkpoint = inMemory ?: SavedLocation.decode(stored?.locator, book.book.assetSha256)
@@ -1697,6 +1707,7 @@ internal class ReaderActivity : FragmentActivity() {
         }
         newest?.let { location ->
             opened?.let { book ->
+                outState.putString("readerProcess", readerProcess)
                 outState.putString(Location, location.encode(book.book.assetSha256))
                 outState.putLong(LocationTime, newestTime)
                 book.readingGeneration?.let { outState.putLong(ReadingGeneration, it) }
@@ -1749,6 +1760,7 @@ internal class ReaderActivity : FragmentActivity() {
         private const val NavigatorTag = "epub"
         private const val Location = "location"
         private const val LocationTime = "locationTime"
+        private val readerProcess = java.util.UUID.randomUUID().toString()
         private const val ReadingGeneration = "readingGeneration"
         private const val CheckpointInterval = 750L
         private const val HighlightGroup = "kana-highlights"

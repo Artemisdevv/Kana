@@ -168,7 +168,8 @@ internal fun LibraryScreen(
                                         val id = book.bookId
                                         val selected = visibleSelection?.ids?.contains(book.bookId)
                                         val open = {
-                                            if (selected == null) onOpen(book.bookId)
+                                            if (selected == null && !entry.available) onBookAction(entry, LibraryBookAction.Details)
+                                            else if (selected == null) onOpen(book.bookId)
                                             else library.toggleSelection(book.bookId, selectableIds)
                                         }
                                         BookActionAnchor(
@@ -248,7 +249,8 @@ internal fun LibraryScreen(
                                                 author = item.author,
                                                 cover = library.cover(book.book.assetSha256),
                                                 onOpen = {
-                                                    if (selected == null) onOpen(book.book.bookId)
+                                                    if (selected == null && !book.available) onBookAction(book, LibraryBookAction.Details)
+                                                    else if (selected == null) onOpen(book.book.bookId)
                                                     else library.toggleSelection(book.book.bookId, selectableIds)
                                                 },
                                                 onLongClick = onLongClick,

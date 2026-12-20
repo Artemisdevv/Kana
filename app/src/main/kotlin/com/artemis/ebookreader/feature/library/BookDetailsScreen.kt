@@ -154,7 +154,8 @@ internal fun BookDetailsScreen(
                             textAlign = TextAlign.Center,
                         )
                     }
-                    Button(onClick = { onOpen(bookId) }, enabled = shelf.available) {
+                    if (!shelf.available) LocateBook(book)
+                    else Button(onClick = { onOpen(bookId) }) {
                         Text(
                             stringResource(if (shelf.lastReadAt == null) R.string.library_start_reading else R.string.continue_book),
                             textAlign = TextAlign.Center,

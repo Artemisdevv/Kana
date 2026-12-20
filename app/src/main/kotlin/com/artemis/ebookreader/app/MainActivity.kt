@@ -3,6 +3,7 @@ package com.artemis.ebookreader.app
 import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import androidx.compose.foundation.layout.fillMaxSize
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -64,8 +65,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ArchiveService.OPEN) app.archives.open.value = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == ArchiveService.OPEN) app.archives.open.value = true
         enableEdgeToEdge()
         setContent {
             val appearance by app.appAppearance.appearance.collectAsStateWithLifecycle()
@@ -80,6 +87,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
             EBookReaderTheme(colorScheme = colors) {
+                val ready by app.ready.collectAsStateWithLifecycle()
+                if (ready != true) {
+                    androidx.compose.material3.Surface(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
+                        androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+                            androidx.compose.material3.Text(if (ready == null) "Checking library and recovering changes..."
+                            else "Library locked for recovery. Free space and restart Kana. If this continues, preserve app data and contact support. Do not clear storage.")
+                        }
+                    }
+                    return@EBookReaderTheme
+                }
                 UpdatePresentation(
                     app.updates, activityState == Lifecycle.State.RESUMED && !readerActive,
                     ::requestUpdateInstall, ::openInstallPermission,

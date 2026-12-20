@@ -183,6 +183,15 @@ internal fun ReaderShell(
         }
         selectedDestination = destination
     }
+    val archives = (androidx.compose.ui.platform.LocalContext.current.applicationContext as EBookReaderApplication).archives
+    val openArchive by archives.open.collectAsStateWithLifecycle()
+    LaunchedEffect(openArchive) {
+        if (openArchive) {
+            selectDestination(PrimaryDestination.Settings)
+            settingsPage = SettingsPage.Backup
+            archives.open.value = false
+        }
+    }
     val historyRemovedMessage = stringResource(R.string.history_removed)
     val historyUpdateFailedMessage = stringResource(R.string.history_update_failed)
     val externalPdfUnavailableMessage = stringResource(R.string.history_external_pdf_unavailable)
@@ -391,7 +400,12 @@ internal fun ReaderShell(
                                         libraryLayout = libraryLayout,
                                         scope = scope,
                                         bottomPadding = bottomPadding,
-                                        onOpenPage = { settingsPage = it },
+                                        onOpenPage = {
+                                            if (it == SettingsPage.FullBackup || it == SettingsPage.DataBackup)
+                                                screenState.removeState("settings-${it.name}")
+                                            settingsPage = it
+                                        },
+                                        onBackground = { settingsPage = null },
                                         onShowUpdate = onShowUpdate,
                                         importing = importing,
                                         onImportBook = { picker.launch(arrayOf("*/*")) },

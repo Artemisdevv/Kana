@@ -92,7 +92,9 @@ internal enum class SettingsPage(
     Pdf(R.string.settings_pdf_preferences, R.string.settings_pdf_summary, R.drawable.ic_settings_document),
     Library(R.string.settings_library_preferences, R.string.settings_library_summary, R.drawable.ic_grid),
     Dictionary(R.string.dictionary_title, R.string.dictionary_settings_summary, R.drawable.ic_search),
-    Backup(R.string.settings_backup, R.string.settings_coming_soon, R.drawable.ic_settings_backup),
+    Backup(R.string.settings_backup, R.string.backup_summary, R.drawable.ic_settings_backup),
+    FullBackup(R.string.backup_config, R.string.backup_summary, R.drawable.ic_settings_backup),
+    DataBackup(R.string.backup_config, R.string.backup_summary, R.drawable.ic_settings_backup),
     Storage(R.string.settings_storage, R.string.settings_storage_summary, R.drawable.ic_settings_storage),
     Updates(R.string.settings_updates_page, R.string.settings_updates_page_summary, R.drawable.ic_settings_updates),
     About(R.string.settings_about, R.string.settings_about_summary, R.drawable.ic_settings_info),
@@ -100,6 +102,7 @@ internal enum class SettingsPage(
     FontFamily(R.string.reader_font_family, R.string.reader_font_family_summary, R.drawable.ic_book);
 
     val parent: SettingsPage? get() = when (this) {
+        FullBackup, DataBackup -> Backup
         Licenses -> About
         FontFamily -> Reading
         else -> null
@@ -120,6 +123,7 @@ internal fun SettingsScreen(
     onShowUpdate: () -> Unit,
     importing: Boolean,
     onImportBook: () -> Unit,
+    onBackground: () -> Unit = {},
     selectedPage: SettingsPage? = null,
     wide: Boolean = false,
 ) {
@@ -147,7 +151,7 @@ internal fun SettingsScreen(
                 SettingsGroup(R.string.library_sorting) { LibrarySortingOptions(library) }
             }
             SettingsPage.Dictionary -> DictionarySettingsPage()
-            SettingsPage.Backup -> SettingsLanding(null, onOpenPage, updates.installedVersion, updateIndicator)
+            SettingsPage.Backup, SettingsPage.FullBackup, SettingsPage.DataBackup -> ArchiveSettings(page, onOpenPage, onBackground)
             SettingsPage.Storage -> StorageSettings(importing, onImportBook)
             SettingsPage.Updates -> UpdateSettingsPage(updates, onShowUpdate)
             SettingsPage.About -> ApplicationInfo(updates.installedVersion, onOpenPage)
@@ -224,7 +228,7 @@ private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPa
             .map { it.entry(onOpenPage) }, selectedPage)
     SettingsPageGroup(R.string.settings_data_group, listOf(
         SettingsPage.Storage.entry(onOpenPage),
-        SettingsEntry(SettingsPage.Backup.title, SettingsPage.Backup.summary, SettingsPage.Backup.icon),
+        SettingsPage.Backup.entry(onOpenPage),
     ), selectedPage)
     SettingsPageGroup(R.string.settings_general_group, listOf(
         SettingsPage.Dictionary.entry(onOpenPage), SettingsPage.Updates.entry(onOpenPage).copy(indicator = updateIndicator), SettingsPage.About.entry(onOpenPage),

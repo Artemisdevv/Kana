@@ -1,6 +1,20 @@
 package com.artemis.ebookreader.data.library
 
 import android.content.Context
+import com.artemis.ebookreader.BuildConfig
+import com.artemis.ebookreader.data.backup.RestoreOperation
+import com.artemis.ebookreader.data.backup.RestoreStore
+import com.artemis.ebookreader.data.backup.RestoreJournal
+import com.artemis.ebookreader.data.backup.RestorePlan
+import com.artemis.ebookreader.data.backup.VerifiedBackup
+import com.artemis.ebookreader.data.backup.PreferenceChanges
+import com.artemis.ebookreader.data.backup.applyRestoredPreferences
+import com.artemis.ebookreader.data.backup.BackupLimitExceeded
+import com.artemis.ebookreader.data.backup.withinLimit
+import com.artemis.ebookreader.data.backup.BackupOperation
+import com.artemis.ebookreader.data.backup.Category
+import com.artemis.ebookreader.data.backup.Snapshot
+import com.artemis.ebookreader.data.preferences.readerAppearanceStore
 import com.artemis.ebookreader.formats.BookFormats
 import com.artemis.ebookreader.formats.BookConverter
 import com.artemis.ebookreader.formats.ConversionFailure
@@ -47,6 +61,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -121,10 +136,32 @@ private fun List<ResolvedBookmark>.inBookmarkOrder(): List<ResolvedBookmark> {
     return ordered
 }
 
+// Generation updates and checkpoint admission share the repository reading lock.
+internal class ReadingGenerations(private val gate: Mutex) {
+    private val tokens = mutableMapOf<String, Long>()
+    private val changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    operator fun get(id: String) = tokens[id]
+    operator fun set(id: String, token: Long) { tokens[id] = token }
+    fun remove(id: String) { tokens.remove(id) }
+
+    fun restored(states: List<ReadingState>) {
+        if (states.isEmpty()) return
+        val now = System.nanoTime()
+        for (row in states) tokens[row.bookId] = if (tokens[row.bookId] == now) now + 1 else now
+        changes.value++
+    }
+
+    // Check on subscription too, in case commitment raced the observer.
+    suspend fun awaitChange(id: String, token: Long?) {
+        changes.first { gate.withLock { tokens[id] != token } }
+    }
+}
+
 internal class LibraryRepository(
     private val context: Context,
     private val dao: LibraryDao,
     root: File = context.filesDir,
+    private val database: LibraryDatabase? = null,
 ) {
     private val engine = EpubEngine(context)
     private val books = File(root, "books")
@@ -132,6 +169,212 @@ internal class LibraryRepository(
     private val staging = File(root, "book-staging")
     private val trash = File(root, "book-trash")
     private val fileGate = Mutex()
+
+    private val restoreStore by lazy {
+        object : RestoreStore {
+            override val gate = backupGate
+            override val books = this@LibraryRepository.books
+            private val base = if (root == context.filesDir) context.noBackupFilesDir else root
+            override val journal = RestoreJournal(File(base, "restore-v1"), ::sync)
+
+            override fun sync(directory: File) {
+                val fd = Os.open(directory.path, OsConstants.O_RDONLY, 0)
+                try { Os.fsync(fd) } finally { Os.close(fd) }
+            }
+
+            override fun stamp(file: File): Any? {
+                val folder = inspectStorageEntry(books) ?: return null
+                check(folder.type == StorageNodeType.Directory && file.parentFile == books)
+                val entry = inspectStorageEntry(file) ?: return null
+                check(entry.type == StorageNodeType.File)
+                return entry.copy(links = 1)
+            }
+
+            override suspend fun snapshot(categories: Set<Category>) = dao.backupRows(
+                Category.PROGRESS in categories, Category.HISTORY in categories,
+                Category.BOOKMARKS in categories, Category.HIGHLIGHTS in categories,
+            )
+
+            override suspend fun validate(backup: VerifiedBackup, check: () -> Unit) {
+                val booksByDigest = backup.rows.books.associateBy { it.assetSha256 }
+                for (asset in backup.rows.assets.distinct()) {
+                    check()
+                    if (asset.sourceSha256 != null && asset.originalAvailable) {
+                        val source = File(journal.root, asset.sourceSha256)
+                        val converter = requireNotNull(BookFormats.identify(context, source, check))
+                        // The MOBI parser distinguishes KF8 only during conversion.
+                        require(converter.extension == asset.format || converter.extension == "mobi" && asset.format == "azw3")
+                    }
+                    if (asset.state != Present) continue
+                    val file = File(journal.root, asset.sha256)
+                    if (asset.format == "pdf") {
+                        val info = PdfiumDocumentOpener().inspect(context, file) { it.recycle() }
+                        val pages = booksByDigest.getValue(asset.sha256).pdfPageCount
+                        require(pages == null || pages == info.pageCount)
+                    } else {
+                        validateRestoreEpub(file, check)
+                        engine.open(file, "book.epub").use { publication ->
+                            if (asset.spineHash != null) require(ReadingProof(publication).hash(file, check) == asset.spineHash)
+                        }
+                    }
+                }
+            }
+
+            override suspend fun exclusive(action: suspend () -> Unit) =
+                fileGate.withLock { readingGate.withLock { action() } }
+
+            override suspend fun transaction(plan: RestorePlan, categories: Set<Category>, decide: (BackupRows) -> Unit) {
+                check(root != context.filesDir || database != null)
+                dao.applyRestore(plan, categories) { after ->
+                    database?.openHelper?.writableDatabase?.restoreSqlMode()?.requireSupported()
+                    decide(after)
+                }
+                if (Category.PROGRESS in categories) {
+                    readingGenerations.restored(plan.changes.states)
+                } else if (Category.HISTORY in plan.replace) {
+                    // Existing sessions only send checkpoints, which require a live history row.
+                    // Reopening is the user's next explicit admission to history.
+                    val cleared = plan.changes.states.filter { it.lastReadAt == null }
+                    if (cleared.isNotEmpty()) {
+                        val live = plan.before.states.asSequence().filter { it.lastReadAt != null }
+                            .mapTo(hashSetOf()) { it.bookId }
+                        readingGenerations.restored(cleared.filter { it.bookId in live })
+                    }
+                }
+            }
+
+            override fun finishWrites() {
+                check(root != context.filesDir || database != null)
+                database?.finishRestoreWrites()
+            }
+
+            override suspend fun preferences(changes: PreferenceChanges) = context.applyRestoredPreferences(changes)
+        }
+    }
+
+    // Bound the nested publication before Readium or ReadingProof decompresses any chapter.
+    private fun validateRestoreEpub(file: File, check: () -> Unit) {
+        val count = BookFormats.checkArchiveDirectory(file, check)
+        val buffer = ByteArray(65536)
+        java.util.zip.ZipFile(file).use { zip ->
+            require(zip.size() == count && zip.getEntry("META-INF/container.xml") != null)
+            val names = hashSetOf<String>()
+            var total = 0L
+            for (entry in zip.entries()) {
+                check()
+                require(names.add(entry.name))
+                val crc = java.util.zip.CRC32()
+                var size = 0L
+                zip.getInputStream(entry).use { input ->
+                    while (true) {
+                        check()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        size += n
+                        total += n
+                        withinLimit(size <= (512L shl 20) && total <= (2L shl 30) &&
+                            size <= 65536L + entry.compressedSize.coerceAtMost(file.length()) * 1000)
+                        crc.update(buffer, 0, n)
+                    }
+                }
+                require(size == entry.size && crc.value == entry.crc)
+            }
+        }
+    }
+
+    // Nested archives have their own expansion limits. Validate the leased inode,
+    // including one already unlinked by deletion, without reopening its catalog path.
+    private fun openForBackup(file: File, check: () -> Unit): java.io.FileInputStream {
+        val input = leases.open(file)
+        try {
+            if (file.extension == "epub" || file.extension == "zip") {
+                ParcelFileDescriptor.dup(input.fd).use { descriptor ->
+                    val captured = File("/proc/self/fd/${descriptor.fd}")
+                    if (file.extension == "epub") validateRestoreEpub(captured, check)
+                    else require(BookFormats.identify(context, captured, check)?.extension == "fb2.zip")
+                }
+            }
+            return input
+        } catch (failure: Throwable) {
+            input.close()
+            if (failure is ConversionFailure && failure.problem == ConversionProblem.Limit) throw BackupLimitExceeded()
+            throw failure
+        }
+    }
+
+    suspend fun estimatedFileBytes() = dao.files().sumOf {
+        (if (it.state == Present) it.byteLength else 0L) +
+            (if (it.originalAvailable) it.sourceBytes ?: 0L else 0L)
+    }
+
+    fun detachedPdfs() = dao.detachedPdfs()
+
+    internal val mutations get() = restoreStore.journal.mutations
+
+    fun restoreOperation() = RestoreOperation(restoreStore)
+
+    private val pins by lazy { File(if (root == context.filesDir) context.noBackupFilesDir else root, "backup-pins") }
+
+    private val leases by lazy { PublicationLeases(pins, ::renameStorage) }
+
+    private fun clearPins() {
+        if (inspectStorageEntry(pins) == null) return
+        check(inspectStorageEntry(pins)?.type == StorageNodeType.Directory)
+        for (pin in listStorageChildren(pins)) check(pin.delete())
+        check(pins.delete())
+    }
+
+    fun backupOperation() = BackupOperation({ categories, checkActive, write ->
+        if (Category.FILES in categories || restoreStore.journal.committed || restoreStore.journal.retirementPending) recover()
+        backupGate.withLock {
+            checkActive()
+            check(!restoreStore.journal.committed) { "Complete restore recovery before backup" }
+            clearPins()
+            try {
+                val preferences = if (Category.READER in categories || Category.SETTINGS in categories)
+                    context.readerAppearanceStore.data.first().asMap().mapKeys { it.key.name } else emptyMap()
+                val pdf = if (Category.READER in categories)
+                    context.getSharedPreferences("pdf_reader", Context.MODE_PRIVATE).all else emptyMap<String, Any>()
+                val captured = mutableMapOf<String, File>()
+                val sizes = mutableMapOf<File, Long>()
+                val started = System.nanoTime()
+                val rows = if (categories.all { it == Category.READER || it == Category.SETTINGS }) BackupRows()
+                else fileGate.withLock {
+                    checkActive()
+                    val snapshot = dao.backupRows(
+                        Category.PROGRESS in categories, Category.HISTORY in categories,
+                        Category.BOOKMARKS in categories, Category.HIGHLIGHTS in categories,
+                    )
+                    // Register both roles before releasing file ownership.
+                    if (Category.FILES in categories) {
+                        check(pins.mkdir())
+                        val root = inspectStorageEntry(books)
+                        check(root == null || root.type == StorageNodeType.Directory)
+                        for (asset in snapshot.assets) {
+                            checkActive()
+                            for (file in setOf(originalFile(asset), bookFile(asset))) {
+                                if (file.name in captured || inspectStorageEntry(file)?.type != StorageNodeType.File) continue
+                                leases.capture(file)
+                                sizes[file] = file.length()
+                                captured[file.name] = file
+                            }
+                        }
+                    }
+                    snapshot
+                }
+                if (BuildConfig.DEBUG && captured.isNotEmpty()) {
+                    val nanos = System.nanoTime() - started
+                    android.util.Log.d("KanaSnapshot", "Capture ns=$nanos objects=${captured.size} bytes=${sizes.values.sum()} " +
+                        "directoryBlocks=${Os.stat(pins.path).st_blocks} retainedFiles=${pins.list()?.size}")
+                }
+                write(Snapshot(rows, captured, preferences, pdf, sizeOf = sizes::getValue,
+                    openPublication = { openForBackup(it, checkActive) }, openExternal = context::openExternalSource))
+            } finally {
+                try { leases.release() } finally { clearPins() }
+            }
+        }
+    }, BuildConfig.VERSION_NAME)
+
     // Always acquire source ownership before fileGate, then readingGate.
     // Entries include waiters and disappear after the last cancellation/release.
     private class Owner(val lock: Mutex = Mutex(), var users: Int = 0)
@@ -156,7 +399,9 @@ internal class LibraryRepository(
     private val conversionGate = Mutex()
     private val activeImports = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<File, Boolean>())
     private val readingGate = Mutex()
-    private val readingGenerations = mutableMapOf<String, Long>()
+    private val readingGenerations = ReadingGenerations(readingGate)
+    suspend fun awaitStaleSession(bookId: String, generation: Long?) =
+        readingGenerations.awaitChange(bookId, generation)
     private var recovered = false
     private var checkTrash = true
 
@@ -165,6 +410,7 @@ internal class LibraryRepository(
     fun observeBook(bookId: String) = dao.observeBook(bookId)
 
     suspend fun resetReading(bookId: String): ReadingReset? = readingGate.withLock {
+        mutations.checkWritable()
         withContext(NonCancellable) {
             if (dao.book(bookId) == null) return@withContext null
             val token = System.nanoTime()
@@ -173,13 +419,16 @@ internal class LibraryRepository(
     }
 
     suspend fun undoReset(reset: ReadingReset) = readingGate.withLock {
+        mutations.checkWritable()
         val generation = readingGenerations[reset.previous.bookId]
         if (generation == null || generation == reset.token) dao.undoReset(reset)
     }
     val history = dao.history()
     @OptIn(ExperimentalCoroutinesApi::class)
     val externalPdfHistory = PdfReaderPreferences(context).externalHistoryChanges
-        .flatMapLatest { enabled -> if (enabled) dao.externalPdfHistory() else flowOf(emptyList()) }
+        .flatMapLatest { enabled -> if (enabled) dao.externalPdfHistory().map { rows ->
+            rows.mapNotNull { row -> row.localDocument?.let { row.copy(uri = it) } }
+        } else flowOf(emptyList()) }
 
     fun details(bookId: String) = dao.details(bookId).map { record ->
         record?.let {
@@ -217,28 +466,30 @@ internal class LibraryRepository(
         chapter: String?,
         spineIndex: Int,
         now: Long,
-    ): BookmarkSaveResult = dao.saveBookmark(
-        Bookmark(
-            bookmarkId = UUID.randomUUID().toString(),
-            bookId = book.bookId,
-            locationKey = location.bookmarkKey(),
-            locator = location.encode(book.assetSha256),
-            chapter = chapter?.takeIf(String::isNotBlank),
-            excerpt = location.reflowAnchor?.text?.highlight?.replace(Regex("\\s+"), " ")?.trim()
-                ?.take(140)?.takeIf(String::isNotEmpty),
-            createdAt = now,
-            spineIndex = spineIndex,
-            resourceProgression = location.locator.locations.progression,
-            totalProgression = location.locator.locations.totalProgression,
-        ),
-    )
+    ): BookmarkSaveResult = mutations.mutate {
+        dao.saveBookmark(
+            Bookmark(
+                bookmarkId = UUID.randomUUID().toString(),
+                bookId = book.bookId,
+                locationKey = location.bookmarkKey(),
+                locator = location.encode(book.assetSha256),
+                chapter = chapter?.takeIf(String::isNotBlank),
+                excerpt = location.reflowAnchor?.text?.highlight?.replace(Regex("\\s+"), " ")?.trim()
+                    ?.take(140)?.takeIf(String::isNotEmpty),
+                createdAt = now,
+                spineIndex = spineIndex,
+                resourceProgression = location.locator.locations.progression,
+                totalProgression = location.locator.locations.totalProgression,
+            ),
+        )
+    }
 
     suspend fun removeBookmark(bookmark: Bookmark): Boolean =
-        dao.deleteBookmark(bookmark.bookId, bookmark.bookmarkId) != 0
+        mutations.mutate { dao.deleteBookmark(bookmark.bookId, bookmark.bookmarkId) != 0 }
 
     suspend fun restoreBookmark(bookmark: Bookmark): Bookmark = restoreBookmarkWithResult(bookmark).bookmark
 
-    suspend fun restoreBookmarkWithResult(bookmark: Bookmark): BookmarkSaveResult = dao.saveBookmark(bookmark)
+    suspend fun restoreBookmarkWithResult(bookmark: Bookmark): BookmarkSaveResult = mutations.mutate { dao.saveBookmark(bookmark) }
 
     fun highlights(bookId: String) = highlightPassages(bookId).map { it.entries }
 
@@ -258,25 +509,27 @@ internal class LibraryRepository(
             require(it.isNotBlank() && it.length <= MaxHighlightLength)
         }
         val now = System.currentTimeMillis()
-        dao.saveHighlight(Highlight(
-            UUID.randomUUID().toString(), bookId, locator.highlightRangeKey(), locator.toJSON().toString(),
-            text, chapter?.takeUnless(String::isBlank), color.key, note?.let(::validatedNote), now, now,
-            spineIndex, locator.locations.progression?.takeIf { it in 0.0..1.0 },
-        ), legacyKey = locator.highlightQuoteKey().takeIf { locator.locations["kanaUniqueQuote"] == true })
+        mutations.mutate {
+            dao.saveHighlight(Highlight(
+                UUID.randomUUID().toString(), bookId, locator.highlightRangeKey(), locator.toJSON().toString(),
+                text, chapter?.takeUnless(String::isBlank), color.key, note?.let(::validatedNote), now, now,
+                spineIndex, locator.locations.progression?.takeIf { it in 0.0..1.0 },
+            ), legacyKey = locator.highlightQuoteKey().takeIf { locator.locations["kanaUniqueQuote"] == true })
+        }
     }
 
     suspend fun setHighlightColor(bookId: String, id: String, color: HighlightColor): Boolean =
-        dao.setHighlightColor(bookId, id, color.key, System.currentTimeMillis()) != 0
+        mutations.mutate { dao.setHighlightColor(bookId, id, color.key, System.currentTimeMillis()) != 0 }
 
     suspend fun setHighlightNote(bookId: String, id: String, note: String?): Boolean =
-        dao.setHighlightNote(bookId, id, note?.let(::validatedNote), System.currentTimeMillis()) != 0
+        mutations.mutate { dao.setHighlightNote(bookId, id, note?.let(::validatedNote), System.currentTimeMillis()) != 0 }
 
     suspend fun saveHighlightNote(bookId: String, id: String, note: String?): Boolean =
-        dao.saveHighlightNote(bookId, id, note?.let(::validatedNote), System.currentTimeMillis())
+        mutations.mutate { dao.saveHighlightNote(bookId, id, note?.let(::validatedNote), System.currentTimeMillis()) }
 
-    suspend fun removeHighlight(bookId: String, id: String) = dao.removeHighlight(bookId, id)
+    suspend fun removeHighlight(bookId: String, id: String) = mutations.mutate { dao.removeHighlight(bookId, id) }
 
-    suspend fun restoreHighlight(highlight: Highlight): Boolean = dao.insertHighlight(highlight) != -1L
+    suspend fun restoreHighlight(highlight: Highlight): Boolean = mutations.mutate { dao.insertHighlight(highlight) != -1L }
 
     private fun validatedNote(note: String): String = note.trim().also {
         require(it.isNotEmpty() && it.length <= MaxNoteLength)
@@ -314,8 +567,21 @@ internal class LibraryRepository(
     }
 
     suspend fun recover() = withContext(Dispatchers.IO) {
+        // Never wait for an active export or staging pass on the ordinary reader path.
+        if (restoreStore.journal.root.exists() && (restoreStore.journal.committed || !backupGate.isLocked)) {
+            restoreOperation().recover()
+        }
         val audit = fileGate.withLock {
+            mutations.checkWritable()
             if (recovered && !checkTrash) return@withContext
+            // On first recovery only. Never wait for an export while holding fileGate.
+            if (!recovered && backupGate.tryLock()) {
+                try {
+                    runCatching { clearPins() } // retry orphan cleanup at the next export
+                } finally {
+                    backupGate.unlock()
+                }
+            }
             val assets = dao.files().associateBy(ImportedFile::sha256)
             checkTrash = recoverTrash(assets.keys + assets.values.mapNotNull { it.sourceSha256 })
             if (recovered) return@withContext
@@ -344,7 +610,12 @@ internal class LibraryRepository(
                     } ?: asset.originalAvailable
                     val state = if (reading) Present else Missing
                     if (state != asset.state || original != asset.originalAvailable) {
-                        dao.updateFile(asset.copy(state = state, originalAvailable = original))
+                        fileGate.withLock {
+                            mutations.checkWritable()
+                            if (dao.file(asset.sha256) == asset) {
+                                dao.updateFile(asset.copy(state = state, originalAvailable = original))
+                            }
+                        }
                     }
                 }
             }
@@ -356,6 +627,7 @@ internal class LibraryRepository(
 
     suspend fun renameBook(bookId: String, name: String): RenameResult = withContext(Dispatchers.IO) {
         fileGate.withLock {
+            mutations.checkWritable()
             val book = dao.book(bookId) ?: return@withLock RenameResult.Missing
             val asset = dao.file(book.assetSha256) ?: return@withLock RenameResult.Missing
             if (BookFormat.fromStorage(asset.format) == null) return@withLock RenameResult.Missing
@@ -420,7 +692,7 @@ internal class LibraryRepository(
             val length = asset.sourceBytes ?: asset.byteLength
             if ((asset.sourceSha256 == null && asset.state != Present) ||
                 inspectStorageEntry(source)?.type != StorageNodeType.File || !hasPayload(source, length)) {
-                if (asset.sourceSha256 != null) dao.setOriginalAvailable(asset.sha256, false)
+                if (asset.sourceSha256 != null) mutations.mutate { dao.setOriginalAvailable(asset.sha256, false) }
                 throw BookFailure(BookProblem.Missing)
             }
             source.inputStream().use { input ->
@@ -430,12 +702,12 @@ internal class LibraryRepository(
                         checkCancellation()
                     }
                     if (copy.size != length || copy.sha256 != (asset.sourceSha256 ?: asset.sha256)) {
-                        if (asset.sourceSha256 != null) dao.setOriginalAvailable(asset.sha256, false)
+                        if (asset.sourceSha256 != null) mutations.mutate { dao.setOriginalAvailable(asset.sha256, false) }
                         throw BookFailure(BookProblem.Corrupt)
                     }
                 }
             }
-            if (asset.sourceSha256 != null && !asset.originalAvailable) dao.setOriginalAvailable(asset.sha256, true)
+            if (asset.sourceSha256 != null && !asset.originalAvailable) mutations.mutate { dao.setOriginalAvailable(asset.sha256, true) }
         }
     }
 
@@ -443,6 +715,7 @@ internal class LibraryRepository(
         recover()
         forBook(bookId) {
             fileGate.withLock {
+                mutations.checkWritable()
                 readingGate.withLock deletion@{
                     val book = dao.book(bookId) ?: return@deletion null
                     val asset = dao.file(book.assetSha256) ?: throw BookFailure(BookProblem.Missing)
@@ -488,7 +761,7 @@ internal class LibraryRepository(
     }
 
     private fun List<File>.anyFileRemains(): Boolean =
-        count { runCatching { it.exists() && !it.delete() }.getOrDefault(true) } != 0
+        count { runCatching { it.exists() && !leases.delete(it) }.getOrDefault(true) } != 0
 
     // A catalog row means deletion never committed. Otherwise the staged files are disposable.
     private fun recoverTrash(liveDigests: Set<String>): Boolean {
@@ -508,7 +781,7 @@ internal class LibraryRepository(
                 if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Could not restore staged book files")
                 if (inspectStorageEntry(directory)?.type != StorageNodeType.Directory) throw IOException("Invalid book storage path")
                 promote(staged, source)
-            } else if (!staged.delete()) {
+            } else if (!leases.delete(staged)) {
                 Log.w("LibraryRepository", "Could not clean a staged book file")
                 retry = true
             }
@@ -518,7 +791,7 @@ internal class LibraryRepository(
 
     suspend fun importBook(uri: Uri): ImportResult = importDocument(uri).result
 
-    suspend fun importDocument(uri: Uri, requirePdf: Boolean = false): ImportedBookResult = withContext(Dispatchers.IO) {
+    suspend fun importDocument(uri: Uri, requirePdf: Boolean = false, matching: Book? = null): ImportedBookResult = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val name = try {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -537,7 +810,7 @@ internal class LibraryRepository(
             null
         }
         val sourceName = name ?: uri.takeIf { it.scheme == "file" }?.lastPathSegment
-        importDocument(sourceName, mime.equals(BookFormat.Pdf.mimeType, ignoreCase = true), requirePdf) {
+        importDocument(sourceName, mime.equals(BookFormat.Pdf.mimeType, ignoreCase = true), requirePdf, matching) {
             if (requirePdf && uri.scheme == "file") {
                 ParcelFileDescriptor.AutoCloseInputStream(PdfiumDocumentOpener().openPublicPdf(context, uri))
             } else resolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable)
@@ -569,7 +842,7 @@ internal class LibraryRepository(
         importDocument(sourceName, pdfHint = false, requirePdf = false, source = source).result
 
     private suspend fun importDocument(
-        sourceName: String?, pdfHint: Boolean, requirePdf: Boolean, source: () -> InputStream,
+        sourceName: String?, pdfHint: Boolean, requirePdf: Boolean, matching: Book? = null, source: () -> InputStream,
     ): ImportedBookResult =
         withContext(Dispatchers.IO) {
             recover()
@@ -584,6 +857,10 @@ internal class LibraryRepository(
                         copyAndHash(input, output, checkCancellation = { coroutineContext.ensureActive() })
                             .also { output.fd.sync() }
                     }
+                }
+                if (matching != null) {
+                    val asset = requireNotNull(dao.file(matching.assetSha256))
+                    require(copied.sha256 == (asset.sourceSha256 ?: asset.sha256))
                 }
                 if (!requirePdf) {
                     val check = { coroutineContext.ensureActive() }
@@ -652,6 +929,7 @@ internal class LibraryRepository(
                     }
                     coroutineContext.ensureActive()
                     fileGate.withLock {
+                        mutations.checkWritable()
                         if (dao.file(copied.sha256) != asset) throw BookFailure(BookProblem.Unsupported)
                         withContext(NonCancellable) {
                             books.mkdirs()
@@ -660,13 +938,14 @@ internal class LibraryRepository(
                                 try {
                                     dao.addToLibrary(ImportedFile(copied.sha256, format.extension, copied.size, Present), book)
                                 } catch (failure: Exception) {
-                                    target.delete()
+                                    leases.delete(target)
                                     cover(copied.sha256).delete()
                                     throw failure
                                 }
                                 ImportedBookResult(ImportResult.Added, book)
                             } else {
-                                dao.setAvailability(copied.sha256, Present)
+                                dao.updateFile(requireNotNull(asset).copy(byteLength = copied.size, state = Present,
+                                    originalAvailable = true))
                                 ImportedBookResult(ImportResult.Relinked, book)
                             }
                         }
@@ -701,17 +980,19 @@ internal class LibraryRepository(
         val existing = prior?.let { dao.bookByDigest(it.sha256) ?: throw BookFailure(BookProblem.Missing) }
         val originalIntact = prior != null && verified(originalFile(prior), copied.size, copied.sha256, check)
         if (prior != null && existing != null && verified(bookFile(prior), prior.byteLength, prior.sha256, check)) {
-            if (originalIntact && prior.originalAvailable && prior.state == Present) {
+            if (originalIntact && prior.originalAvailable && prior.state == Present && prior.sourceBytes == copied.size) {
                 return ImportedBookResult(ImportResult.Duplicate, existing)
             }
             fileGate.withLock {
+                mutations.checkWritable()
                 check()
                 withContext(NonCancellable) {
+                    check(dao.convertedFile(copied.sha256) == prior) { "Source changed during import" }
                     if (!originalIntact) {
                         promote(source, originalFile(prior))
                         syncDirectory(books)
                     }
-                    dao.updateFile(prior.copy(state = Present, originalAvailable = true))
+                    dao.updateFile(prior.copy(state = Present, originalAvailable = true, sourceBytes = copied.size))
                 }
             }
             return ImportedBookResult(ImportResult.Relinked, existing)
@@ -741,9 +1022,12 @@ internal class LibraryRepository(
                     originalFilename = name,
                 )
                 val plan = if (prior != null && prior.sha256 != asset.sha256) {
-                    dao.planRepair(book.bookId, prior, asset, proof, output, check)
+                    dao.planRepair(book.bookId, prior, asset, proof, output, check,
+                        trustPreviousSpine = !book.bookId.startsWith("kana-") || prior.state == Present)
                 } else null
                 fileGate.withLock {
+                    mutations.checkWritable()
+                    check(dao.convertedFile(copied.sha256) == prior) { "Source changed during import" }
                     if (prior?.sha256 != asset.sha256 && dao.file(asset.sha256) != null) throw BookFailure(BookProblem.Unsupported)
                     readingGate.withLock {
                         check()
@@ -860,17 +1144,17 @@ internal class LibraryRepository(
             val original = originalFile(asset)
             if (asset.sourceSha256 == null || inspectStorageEntry(original)?.type != StorageNodeType.File ||
                 !hasPayload(original, asset.sourceBytes ?: -1)) {
-                if (asset.sourceSha256 != null) dao.setOriginalAvailable(asset.sha256, false)
+                if (asset.sourceSha256 != null) mutations.mutate { dao.setOriginalAvailable(asset.sha256, false) }
                 throw BookFailure(BookProblem.Missing)
             }
             val hash = original.inputStream().use { input ->
                 copyAndHash(input, checkCancellation = { coroutineContext.ensureActive() }).sha256
             }
             if (hash != asset.sourceSha256) {
-                dao.setOriginalAvailable(asset.sha256, false)
+                mutations.mutate { dao.setOriginalAvailable(asset.sha256, false) }
                 throw BookFailure(BookProblem.Corrupt)
             }
-            if (!asset.originalAvailable) dao.setOriginalAvailable(asset.sha256, true)
+            if (!asset.originalAvailable) mutations.mutate { dao.setOriginalAvailable(asset.sha256, true) }
             val name = suggestedExportName(book.sourceName, book.title, asset.format, "Book")
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.pdf-share", original, name)
             android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -893,7 +1177,7 @@ internal class LibraryRepository(
             if (asset.format != BookFormat.Pdf.extension) throw BookFailure(BookProblem.Unsupported)
             val file = bookFile(asset)
             if (asset.state != Present || !hasPayload(file, asset.byteLength)) {
-                dao.setAvailability(asset.sha256, Missing)
+                mutations.mutate { dao.setAvailability(asset.sha256, Missing) }
                 throw BookFailure(BookProblem.Missing)
             }
             val name = suggestedExportName(book.sourceName, book.title, BookFormat.Pdf.extension, "Document")
@@ -908,12 +1192,13 @@ internal class LibraryRepository(
         val generation = readingGenerations[bookId] ?: state?.historyHiddenAt?.also {
             readingGenerations[bookId] = it
         }
-        decodePdfPosition(state?.locator).takeIf { state?.lastReadAt != null } to generation
+        decodePdfPosition(state?.locator) to generation
     }
 
     suspend fun recordPdfReading(
         bookId: String, generation: Long?, opened: Boolean, position: PdfReadingPosition, now: Long,
     ) = readingGate.withLock {
+        mutations.checkWritable()
         if (readingGenerations[bookId] != generation || dao.book(bookId) == null) return@withLock
         if ((dao.readingState(bookId)?.positionUpdatedAt ?: Long.MIN_VALUE) > now) return@withLock
         dao.recordReading(
@@ -937,7 +1222,11 @@ internal class LibraryRepository(
                         val token = readingGenerations[bookId] ?: saved?.historyHiddenAt?.also {
                             readingGenerations[bookId] = it
                         }
-                        saved?.takeIf { it.lastReadAt != null } to token
+                        // A reset-only row is an undo/write barrier, not a resume checkpoint.
+                        saved?.takeUnless {
+                            it.lastReadAt == null && it.locator == null && it.positionUpdatedAt == null &&
+                                it.section == null && (it.progression ?: 0.0) == 0.0
+                        } to token
                     }
                     val readable = if (asset.sourceSha256 == null) {
                         asset.state == Present && hasPayload(file, asset.byteLength)
@@ -945,18 +1234,18 @@ internal class LibraryRepository(
                         verified(file, asset.byteLength, asset.sha256) { coroutineContext.ensureActive() }
                     }
                     if (!readable) {
-                        dao.setAvailability(asset.sha256, Missing)
+                        mutations.mutate { dao.setAvailability(asset.sha256, Missing) }
                         throw BookFailure(BookProblem.Missing)
                     }
                     val publication = try {
                         engine.open(file, file.name, paginated = true)
                     } catch (failure: BookFailure) {
-                        dao.setAvailability(asset.sha256, Missing)
+                        mutations.mutate { dao.setAvailability(asset.sha256, Missing) }
                         throw failure
                     }
                     OpenBook(book, publication, state, generation).also {
                         opened = it
-                        if (asset.state != Present) dao.setAvailability(asset.sha256, Present)
+                        if (asset.state != Present) mutations.mutate { dao.setAvailability(asset.sha256, Present) }
                     }
                 }
             }
@@ -989,12 +1278,14 @@ internal class LibraryRepository(
 
     suspend fun recordReading(book: Book, time: Long, location: SavedLocation?) {
         readingGate.withLock {
+            mutations.checkWritable()
             writeReading(book, time, location, null)
         }
     }
 
     suspend fun recordReading(session: OpenBook, time: Long, location: SavedLocation?, chapter: String? = null) {
         readingGate.withLock {
+            mutations.checkWritable()
             val book = session.book
             if (readingGenerations[book.bookId] != session.readingGeneration || dao.book(book.bookId) == null) {
                 return@withLock
@@ -1028,7 +1319,9 @@ internal class LibraryRepository(
 
     private fun hasPayload(file: File, expectedSize: Long) = file.isFile && file.length() == expectedSize
 
-    private fun promote(from: File, to: File) {
+    private fun promote(from: File, to: File) = leases.move(from, to)
+
+    private fun renameStorage(from: File, to: File) {
         try {
             Os.rename(from.path, to.path)
         } catch (error: ErrnoException) {
@@ -1084,6 +1377,7 @@ internal class LibraryRepository(
         input.read() == 80 && input.read() == 75 && input.read() == 3 && input.read() == 4
     }
     private companion object {
+        val backupGate = Mutex()
         const val Present = "PRESENT"
         const val Missing = "MISSING"
     }

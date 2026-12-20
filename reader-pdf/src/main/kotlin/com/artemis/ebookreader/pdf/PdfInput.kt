@@ -23,7 +23,59 @@ internal object PdfInput {
     private const val MAX_STREAM_BYTES = 256L * 1024 * 1024
     private val signature = "%PDF-".toByteArray(Charsets.US_ASCII)
 
+    // The adapter opens synchronously on the render worker. Scope observation
+    // to this request only, including the anonymous file used for pipe inputs.
+    private class Observation(val signal: CancellationSignal, var digest: String? = null)
+    private val observing = ThreadLocal<Observation>()
+
+    fun <T> observeDigest(signal: CancellationSignal, open: () -> T): Pair<T, String?> {
+        check(observing.get() == null)
+        val observation = Observation(signal)
+        observing.set(observation)
+        return try { open() to observation.digest } finally { observing.remove() }
+    }
+
     fun open(context: Context, uri: Uri, external: Boolean, signal: CancellationSignal): ParcelFileDescriptor {
+        val descriptor = acquire(context, uri, external, signal)
+        val observation = observing.get()
+        if (observation?.signal === signal) {
+            try {
+                observation.digest = fingerprint(descriptor, signal)
+            } catch (failure: Throwable) {
+                runCatching { descriptor.close() }
+                throw failure
+            }
+        }
+        return descriptor
+    }
+
+    private fun fingerprint(descriptor: ParcelFileDescriptor, signal: CancellationSignal): String? {
+        val fd = descriptor.fileDescriptor
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(65536)
+        var offset = 0L
+        return try {
+            val before = Os.fstat(fd)
+            if (!OsConstants.S_ISREG(before.st_mode) || before.st_size <= 0) return null
+            while (offset < before.st_size) {
+                signal.throwIfCanceled()
+                val n = Os.pread(fd, buffer, 0, minOf(buffer.size.toLong(), before.st_size - offset).toInt(), offset)
+                if (n <= 0) return null
+                digest.update(buffer, 0, n)
+                offset += n
+            }
+            val after = Os.fstat(fd)
+            if (after.st_size != offset || after.st_mtime != before.st_mtime || after.st_ctime != before.st_ctime)
+                null else digest.digest().toHexString()
+        } catch (_: ErrnoException) {
+            null
+        } catch (_: java.io.InterruptedIOException) {
+            signal.throwIfCanceled()
+            null
+        }
+    }
+
+    private fun acquire(context: Context, uri: Uri, external: Boolean, signal: CancellationSignal): ParcelFileDescriptor {
         signal.throwIfCanceled()
         if (external && uri.scheme == ContentResolver.SCHEME_FILE) return openPublicFile(uri)
 
