@@ -22,6 +22,9 @@ android {
     namespace = "com.artemis.ebookreader"
     compileSdk = 37
 
+    // Let isolated parsers map DEX from the APK instead of inflating a private copy per document.
+    packaging.dex.useLegacyPackaging = false
+
     signingConfigs {
         create("release") {
             if (releaseSigningAvailable) {
@@ -81,6 +84,14 @@ android {
     }
 }
 
+// Keep large Debug DEX files directly mappable. Shrunk APKs benefit from compression.
+androidComponents.onVariants { variant ->
+    if (variant.buildType == "release" || variant.buildType == "performance") {
+        variant.packaging.dex.useLegacyPackaging.set(true)
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+}
+
 tasks.configureEach {
     if (name in setOf("validateSigningRelease", "packageRelease", "packageReleaseBundle", "signReleaseBundle")) {
         doFirst {
@@ -127,4 +138,3 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     coreLibraryDesugaring(libs.desugar.jdk)
 }
-
