@@ -123,6 +123,7 @@ internal fun SettingsScreen(
     onShowUpdate: () -> Unit,
     importing: Boolean,
     onImportBook: () -> Unit,
+    onScan: () -> Unit,
     onBackground: () -> Unit = {},
     selectedPage: SettingsPage? = null,
     wide: Boolean = false,
@@ -140,7 +141,7 @@ internal fun SettingsScreen(
     }
     SettingsColumn(bottomPadding) {
         when (page) {
-            null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion, updateIndicator)
+            null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion, updateIndicator, if (importing) null else onScan)
             SettingsPage.Appearance -> ApplicationAppearance(appAppearance, scope)
             SettingsPage.Pdf -> PdfPreferences()
             SettingsPage.Library -> {
@@ -221,7 +222,7 @@ internal fun SettingsDivider() {
 }
 
 @Composable
-private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPage) -> Unit, version: String, updateIndicator: Boolean) {
+private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPage) -> Unit, version: String, updateIndicator: Boolean, onScan: (() -> Unit)?) {
     SettingsBrand(version)
     SettingsPageGroup(R.string.settings_preferences_group,
         listOf(SettingsPage.Appearance, SettingsPage.Reading, SettingsPage.Pdf, SettingsPage.Library)
@@ -229,6 +230,7 @@ private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPa
     SettingsPageGroup(R.string.settings_data_group, listOf(
         SettingsPage.Storage.entry(onOpenPage),
         SettingsPage.Backup.entry(onOpenPage),
+        SettingsEntry(R.string.folder_title, R.string.folder_summary, R.drawable.ic_scan_folder, action = onScan),
     ), selectedPage)
     SettingsPageGroup(R.string.settings_general_group, listOf(
         SettingsPage.Dictionary.entry(onOpenPage), SettingsPage.Updates.entry(onOpenPage).copy(indicator = updateIndicator), SettingsPage.About.entry(onOpenPage),

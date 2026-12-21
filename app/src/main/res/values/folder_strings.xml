@@ -1,0 +1,25 @@
+<resources>
+    <string name="add_books_title">Add books</string>
+    <string name="add_books_files_summary">Select one or more book files.</string>
+    <string name="add_books_scan_summary">Discover books in a folder and its subfolders.</string>
+    <string name="folder_title">Scan for books</string>
+    <string name="folder_scan">Scan folder</string>
+    <string name="folder_files">Import files</string>
+    <string name="folder_summary">Discover and import books from a folder.</string>
+    <string name="folder_choose">Choose folder</string>
+    <string name="folder_recent">Scan again</string>
+    <string name="folder_error">Cannot read this folder. Check storage and select the folder again to renew access.</string>
+    <string name="folder_counts">%1$d books · %2$d folders · %3$d skipped · %4$d inaccessible</string>
+    <string name="folder_limit">Scan limit reached. Choose a smaller subfolder to find more books.</string>
+    <string name="folder_hint">Possible match by name and size. Checked on import.</string>
+    <string name="folder_all">All formats</string>
+    <string name="folder_select">Select all</string>
+    <string name="folder_clear">Deselect all</string>
+    <string name="folder_import">Import selected (%1$d)</string>
+    <string name="folder_importing">Importing %1$d of %2$d</string>
+    <string name="folder_stopping">Cancelling…</string>
+    <string name="folder_complete">Import complete</string>
+    <string name="folder_stopped">Import cancelled</string>
+    <string name="folder_report">Imported: %1$d\nAlready present: %2$d\nRepaired or relinked: %3$d\nFailed: %4$d\nCancelled or skipped: %5$d</string>
+    <string name="folder_done">Done</string>
+</resources>

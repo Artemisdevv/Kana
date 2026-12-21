@@ -48,6 +48,38 @@ class ShellNavigationTest {
     }
 
     @Test
+    fun folderScanFromLibraryAndSettings() {
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        fun click(label: String) {
+            assertTrue(awaitNode(label) { it.isClickable && it.hasLabel(label) }
+                .performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        }
+        try {
+            clickTab("Library")
+            click("Import book")
+            awaitNode { it.hasLabel("Add books") }
+            awaitNode { it.hasLabel("Import files") }
+            awaitNode { it.hasLabel("Select one or more book files.") }
+            awaitNode { it.hasLabel("Discover books in a folder and its subfolders.") }
+            automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+            click("Import book")
+            click("Scan folder")
+            awaitNode { it.hasLabel("Choose folder") }
+            click("Cancel")
+            clickTab("Settings")
+            clickSettingsRow("Scan for books", "Data & storage", "Preferences")
+            awaitNode { it.hasLabel("Choose folder") }
+            click("Cancel")
+            awaitNode { it.hasLabel("Backup & restore") }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test
     fun rapidPrimaryNavigationReturnsToSettingsLandingPage() {
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, MainActivity::class.java)

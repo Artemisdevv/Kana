@@ -167,6 +167,34 @@ class Fb2WorkflowTest {
         assertTrue(library.library.first().isEmpty())
     }
 
+    @Test fun folderBatchIdentityFailureRepairAndCancellation() = runBlocking {
+        val first = File(root, "one/book.fb2").apply { parentFile!!.mkdirs(); writeText(novelFb2("First")) }
+        val second = File(root, "two/book.fb2").apply { parentFile!!.mkdirs(); writeText(novelFb2("Second")) }
+        val renamed = first.copyTo(File(root, "renamed.fb2"))
+        val broken = File(root, "misleading.epub").apply { writeText("invalid") }
+        val reports = mutableListOf<ImportSummary>()
+        val result = library.importBatch(listOf(first, broken, renamed, second), { reports.add(it) }) {
+            library.importBook(it.name, it::inputStream)
+        }
+        assertEquals(ImportSummary(2, 1, 0, 1), result)
+        assertEquals(4, reports.size)
+        assertTrue(("book.fb2" to first.length()) in library.sourceHints())
+        val digest = first.inputStream().use { copyAndHash(it).sha256 }
+        val original = File(root, "books/$digest.fb2")
+        assertTrue(original.delete())
+        val job = launch {
+            library.importBatch(listOf(renamed, second), {
+                assertEquals(ImportSummary(0, 0, 1, 0), it)
+                cancel()
+            }) { library.importBook(it.name, it::inputStream) }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(original.exists())
+        assertEquals(2, library.library.first().size)
+        assertTrue(listOf(first, second, renamed, broken).all { it.exists() })
+    }
+
     @Test fun compressedLegacyShareAndBulk() = runBlocking {
         val xml = "<?xml version=\"1.0\" encoding=\"windows-1251\"?>" + novelFb2("Маяк")
         val bytes = zip(xml.toByteArray(charset("windows-1251")))

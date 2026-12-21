@@ -64,6 +64,7 @@ internal class LibraryViewModel(
     private val layoutSettings: LibraryLayoutSettings,
 ) : ViewModel() {
     // Start each query on first use and retain its latest result for the lifetime of the ViewModel.
+    val folders = FolderSession(viewModelScope, repository)
     val books = repository.library.stateIn(viewModelScope, SharingStarted.Lazily, null)
     val history = repository.history.stateIn(viewModelScope, SharingStarted.Lazily, null)
     val externalPdfHistory = repository.externalPdfHistory.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())

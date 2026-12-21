@@ -817,14 +817,39 @@ internal class LibraryRepository(
         }
     }
 
-    suspend fun importBooks(uris: List<Uri>): ImportSummary = withContext(Dispatchers.IO) {
+    suspend fun importBooks(uris: List<Uri>): ImportSummary =
+        importBatch(uris) { importBook(it) }
+
+    suspend fun sourceHints() = dao.sourceHints().mapTo(hashSetOf()) { it.filename to it.bytes }
+
+    suspend fun importFolder(tree: Uri, books: Sequence<FolderBook>, progress: (ImportSummary) -> Unit) =
+        importBatch(books.asIterable(), progress) { book ->
+            val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, book.id)
+            var committed: ImportResult? = null
+            try {
+                importDocument(book.name, pdfHint = false, requirePdf = false, onConverted = { committed = it }) {
+                    context.contentResolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable)
+                }.result
+            } catch (cancelled: CancellationException) {
+                // A converted book is durable before its optional thumbnail. Count it even
+                // if cancellation interrupted the thumbnail. The loop checks the job next.
+                committed ?: throw cancelled
+            }
+        }
+
+    internal suspend fun <T> importBatch(
+        items: Iterable<T>,
+        progress: (ImportSummary) -> Unit = {},
+        importOne: suspend (T) -> ImportResult,
+    ): ImportSummary = withContext(Dispatchers.IO) {
         var added = 0
         var duplicate = 0
         var relinked = 0
         var failed = 0
-        for (uri in uris) {
+        for (item in items) {
+            coroutineContext.ensureActive()
             try {
-                when (importBook(uri)) {
+                when (importOne(item)) {
                     ImportResult.Added -> added++
                     ImportResult.Duplicate -> duplicate++
                     ImportResult.Relinked -> relinked++
@@ -834,6 +859,7 @@ internal class LibraryRepository(
             } catch (_: Exception) {
                 failed++
             }
+            progress(ImportSummary(added, duplicate, relinked, failed))
         }
         ImportSummary(added, duplicate, relinked, failed)
     }
@@ -843,7 +869,7 @@ internal class LibraryRepository(
 
     private suspend fun importDocument(
         sourceName: String?, pdfHint: Boolean, requirePdf: Boolean, matching: Book? = null,
-        expectedPdf: String? = null, source: () -> InputStream,
+        expectedPdf: String? = null, onConverted: (ImportResult) -> Unit = {}, source: () -> InputStream,
     ): ImportedBookResult =
         withContext(Dispatchers.IO) {
             recover()
@@ -869,7 +895,7 @@ internal class LibraryRepository(
                     val check = { coroutineContext.ensureActive() }
                     val converter = BookFormats.identify(context, temporary, check)
                     if (converter != null) return@withContext owned(copied.sha256) {
-                        importConverted(temporary, copied, sourceName, converter, check)
+                        importConverted(temporary, copied, sourceName, converter, check, onConverted)
                     }
                 }
                 owned(copied.sha256) {
@@ -978,6 +1004,7 @@ internal class LibraryRepository(
 
     private suspend fun importConverted(
         source: File, copied: CopiedBook, name: String?, converter: BookConverter, check: () -> Unit,
+        onConverted: (ImportResult) -> Unit,
     ): ImportedBookResult {
         val prior = dao.convertedFile(copied.sha256)
         val existing = prior?.let { dao.bookByDigest(it.sha256) ?: throw BookFailure(BookProblem.Missing) }
@@ -1040,9 +1067,11 @@ internal class LibraryRepository(
                         }
                     }
                 }
+                val result = if (existing == null) ImportResult.Added else ImportResult.Relinked
+                onConverted(result)
                 check()
                 saveCover(reading.sha256) { engine.thumbnail(publication) }
-                ImportedBookResult(if (existing == null) ImportResult.Added else ImportResult.Relinked, book)
+                ImportedBookResult(result, book)
             }
         } finally {
             withContext(NonCancellable) {

@@ -84,6 +84,8 @@ import com.artemis.ebookreader.data.preferences.ReaderAppearanceSettings
 import com.artemis.ebookreader.data.preferences.ApplicationThemeSettings
 import com.artemis.ebookreader.feature.history.HistoryScreen
 import com.artemis.ebookreader.feature.home.HomeScreen
+import com.artemis.ebookreader.feature.library.AddBooksSheet
+import com.artemis.ebookreader.feature.library.FolderScan
 import com.artemis.ebookreader.feature.library.LibraryLayoutSheet
 import com.artemis.ebookreader.feature.library.BookDetailsScreen
 import com.artemis.ebookreader.feature.library.LibraryBookAction
@@ -196,6 +198,9 @@ internal fun ReaderShell(
     val historyUpdateFailedMessage = stringResource(R.string.history_update_failed)
     val externalPdfUnavailableMessage = stringResource(R.string.history_external_pdf_unavailable)
     val undoLabel = stringResource(R.string.undo)
+    var addingBooks by rememberSaveable { mutableStateOf(false) }
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    if (scanning) FolderScan(library.folders) { scanning = false }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         when (uris.size) {
             0 -> Unit
@@ -321,7 +326,7 @@ internal fun ReaderShell(
                     if (importing) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                     } else {
-                        IconButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                        IconButton(onClick = { addingBooks = true }) {
                             Icon(painterResource(R.drawable.ic_add), stringResource(R.string.import_book))
                         }
                     }
@@ -408,6 +413,7 @@ internal fun ReaderShell(
                                         onBackground = { settingsPage = null },
                                         onShowUpdate = onShowUpdate,
                                         importing = importing,
+                                        onScan = { scanning = true },
                                         onImportBook = { picker.launch(arrayOf("*/*")) },
                                         selectedPage = selection,
                                         wide = wide,
@@ -635,6 +641,13 @@ internal fun ReaderShell(
                     .padding(horizontal = RailMargin, vertical = 8.dp),
             )
         }
+    }
+    if (addingBooks) {
+        AddBooksSheet(
+            onDismiss = { addingBooks = false },
+            onFiles = { picker.launch(arrayOf("*/*")) },
+            onScan = { scanning = true },
+        )
     }
     if (selectedDestination == PrimaryDestination.Library && detailsBookId == null && showLibraryLayout) {
         LibraryLayoutSheet(

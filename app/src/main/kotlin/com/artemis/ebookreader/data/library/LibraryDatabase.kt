@@ -132,6 +132,8 @@ internal data class ShelfBook(
     val unresolved: Boolean = false,
 )
 
+internal data class SourceHint(val filename: String, val bytes: Long)
+
 internal data class DetailsRecord(
     @Embedded val shelf: ShelfBook,
     val checkpoint: String?,
@@ -278,6 +280,16 @@ internal abstract class LibraryDao {
 
     @Query(ShelfColumns + " LEFT JOIN reading_state s ON b.bookId = s.bookId")
     abstract fun library(): Flow<List<ShelfBook>>
+
+    // Only a hint. Keep the lookup bounded and avoid materializing the entire shelf.
+    @Query("""
+        SELECT COALESCE(b.originalFilename, b.sourceName) AS filename,
+               COALESCE(f.sourceBytes, f.byteLength) AS bytes
+        FROM books b JOIN imported_files f ON b.assetSha256 = f.sha256
+        WHERE length(COALESCE(b.originalFilename, b.sourceName)) BETWEEN 1 AND 255
+        LIMIT 10000
+    """)
+    abstract suspend fun sourceHints(): List<SourceHint>
 
     @Query(ShelfColumns + " JOIN reading_state s ON b.bookId = s.bookId WHERE s.lastReadAt IS NOT NULL AND s.historyHiddenAt IS NULL" + HistoryOrder)
     abstract fun history(): Flow<List<ShelfBook>>
