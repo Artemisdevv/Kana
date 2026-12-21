@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  Free and open-source EPUB reader for Android.
+  Free and open-source ebook reader for Android.
 </p>
 
 <p align="center">
@@ -19,7 +19,8 @@
 
 Minimum supported Android version: API 24 (Android 7.0 Nougat).
 
-Releases are published on [GitHub Releases](https://github.com/Artemisdevv/Kana/releases).
+Download the APK from [Kana v2.0.0](https://github.com/Artemisdevv/Kana/releases/tag/v2.0.0) or the [latest GitHub release](https://github.com/Artemisdevv/Kana/releases/latest). Open the APK on your Android device, allow installation from your browser or file manager if prompted, and tap **Install**. To update, install over your existing copy.
+
 In Kana, use **Settings → Updates → Check for updates** to look for a newer release. Automatic checks are enabled by default. Downloads and installation require your approval.
 
 See the [changelog](CHANGELOG.md) for what changed in each documented version.
@@ -41,21 +42,30 @@ See the [changelog](CHANGELOG.md) for what changed in each documented version.
 
 ## Features
 
-- Import one or more EPUBs through the system file picker
-- Deduplication: byte-identical books share one Library entry
-- Library in grid or list view, with search and sort
-- Continue reading from Home and reading history
+- Import one or more DRM-free **EPUB, PDF, FB2, FB2.ZIP, MOBI or AZW3** files through the system file picker
+- Keep a single Library entry for identical files, even under different names
+- Browse by file type, search and sort in grid or list view
+- Resume from your saved reading position on Home or revisit books in History
 - Paginated reading and continuous scrolling
 - Table of contents and bookmarks
 - Highlights with notes, colors, copy, and dictionary lookup
-- Customizable fonts, sizes, spacing, margins, and alignment
+- Adjust fonts, text size, spacing, margins and alignment in reflowable books
 - Reader themes, fullscreen mode, and an optional battery indicator
 - Full-book page numbers for reflowable EPUBs once pagination completes
-- System light/dark theme and Material You colors
+- Light and dark themes, optional AMOLED black and Material You colors
 - Offline dictionary (WordNet) and online dictionary (Wiktionary)
 - Export books to a directory
 - Search the web and read results in an expandable in-app browser sheet
-- Software updates with a full-screen updater, persistent dismissal, and background downloads
+
+### Backup & restore
+
+Open **Settings → Data & storage → Backup & restore** to save your library, reading progress, history, bookmarks, highlights and preferences. Include book files for a portable copy, or choose a reading-data-only backup and keep the originals separately.
+
+Choose what to restore. Kana merges by default. You can also replace selected data for books in the backup. To reconnect a missing book with its reading data, reimport the same original file. You can also relink supported external PDFs.
+
+### Offline reading and privacy
+
+Your library and reading data stay on your device unless you export or share them. Reading and the WordNet dictionary work offline without an account. Online lookups, web searches and update checks use the internet.
 
 ## Known limitations
 
