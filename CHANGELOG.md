@@ -2,11 +2,43 @@
 
 ## v2.0.0
 
-- Import DRM-free FB2, zipped FB2, MOBI and AZW3 books alongside your EPUBs and PDFs.
-- Back up your library, reading positions, bookmarks and highlights to a file. Review the backup before restoring it. Restoring replaces the current library.
-- Kana now opens PDFs in a separate process. If the PDF reader stops, tap to reopen the document.
-- When a PDF opened from another app changes, Kana keeps your saved position tied to the original file.
-- Enjoy more reliable scrolling and zooming in PDFs and a smaller app download.
+A major update bringing more ebook formats, portable backups, a safer PDF reader and a significantly smaller app download.
+
+## New features
+
+- **More ebook formats:** Import and read DRM-free FB2, FB2.ZIP, MOBI and AZW3 books alongside EPUBs and PDFs.
+- **Backup & restore:** Create portable backups of your library, reading progress, history, bookmarks, highlights and preferences.
+- **Selective restoration:** Choose what to restore. Kana merges your selection by default. You can explicitly replace selected data for books in the backup.
+- **External PDF relinking:** Reconnect supported missing PDF files while preserving their associated reading data.
+
+## PDF reader improvements
+
+- PDF processing now runs in an isolated process for improved security and crash containment.
+- Recover from PDF processing failures without restarting the entire app.
+- Improved scrolling, zooming and rendering responsiveness.
+- More reliable reading position preservation when switching reading modes.
+- Improved protection against incorrect reading progress when externally opened PDF files change.
+
+## Performance and reliability
+
+- Reduced memory consumption in the isolated PDF reader.
+- Improved handling of ebook imports and conversion.
+- Improved backup and restore reliability.
+- Various reader, navigation and updater fixes.
+
+## Smaller download
+
+Despite the additional features, Kana's universal APK is now approximately **26.23 MB — 23.5% smaller than v1.3.1**.
+
+All supported processor architectures, bundled fonts and dictionaries remain included.
+
+Kana remains offline-first, with no account required.
+
+---
+
+**Android requirement:** Android 7.0 or later.
+
+Existing users can install this update directly over their current Kana installation.
 
 ## v1.3.1
 
