@@ -61,7 +61,7 @@ External history can now include an optional SHA-256 mapping in the manifest. Se
 
 ## Device coverage checklist
 
-The API 36 regression suite covered restore, persistence and identity checks. The scenarios below are a coverage checklist, not a claim of verification across all devices. For separately authorized runs use the [device guard](../tools/DEVICE-SAFETY.md) and disposable data. Capture screenshots, accessibility trees, elapsed times, peak heap and before/after database and file hashes. Run BackupDeviceTest and ArchiveSettingsDeviceTest first.
+The API 36 regression suite covered restore, persistence and identity checks. The scenarios below are a coverage checklist, not a claim of verification across all devices. For separately authorized runs use the [device rules](internal/AGENTS.md) and disposable data. Capture screenshots, accessibility trees, elapsed times, peak heap and before/after database and file hashes. Run BackupDeviceTest and ArchiveSettingsDeviceTest first.
 
 | Physical device | Exercises | Acceptance |
 | --- | --- | --- |
