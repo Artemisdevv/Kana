@@ -255,12 +255,21 @@ internal abstract class LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun saveExternalPdfReading(reading: ExternalPdfReading)
 
+    // Move unverifiable progress aside atomically. Only the live row owns the grant.
+    @Transaction
+    open suspend fun detachLegacyPdf(previous: ExternalPdfReading, replacement: ExternalPdfReading?) {
+        check(previous.localDocument == previous.uri && externalPdfReading(previous.uri) == previous)
+        saveExternalPdfReading(previous.copy(uri = DetachedPrefix + java.util.UUID.randomUUID(), ownsReadGrant = false))
+        deleteExternalPdfReading(previous.uri)
+        if (replacement != null) saveExternalPdfReading(replacement)
+    }
+
     @Transaction
     open suspend fun linkExternalPdf(detached: ExternalPdfReading, location: String, ownsGrant: Boolean) {
         require(detached.uri.startsWith(DetachedPrefix) && location.startsWith("content://"))
         val digest = requireNotNull(detached.contentIdentity)
         check(externalPdfReading(detached.uri) == detached && externalPdfReading(location) == null)
-        saveExternalPdfReading(detached.copy(uri = "$LinkedPrefix$digest:$location", ownsReadGrant = ownsGrant))
+        saveExternalPdfReading(detached.copy(uri = externalReadingKey(location, digest), ownsReadGrant = ownsGrant))
         deleteExternalPdfReading(detached.uri)
     }
 

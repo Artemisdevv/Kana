@@ -1,0 +1,130 @@
+package com.artemis.ebookreader.pdf.isolation
+
+import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+internal fun ParcelFileDescriptor.verifyDocument() {
+    val fd = fileDescriptor
+    Wire.checkDescriptor(
+        Os.fcntlInt(fd, OsConstants.F_GETFL, 0), OsConstants.O_ACCMODE, OsConstants.O_RDONLY,
+        OsConstants.S_ISREG(Os.fstat(fd).st_mode),
+    )
+}
+
+// Only the creating side closes its descriptor. Polling avoids cross-thread
+// close races and limits both a silent peer and a continuously trickling peer.
+internal class Pipe(end: ParcelFileDescriptor, writing: Boolean, private val cancelled: () -> Boolean) {
+    private val deadline = SystemClock.elapsedRealtime() + Wire.TIMEOUT_MS
+    private val file = end.fileDescriptor
+    private val watch = arrayOf(StructPollfd().apply {
+        fd = file
+        events = (if (writing) OsConstants.POLLOUT else OsConstants.POLLIN).toShort()
+    })
+
+    init {
+        require(OsConstants.S_ISFIFO(Os.fstat(file).st_mode))
+        Os.fcntlInt(file, OsConstants.F_SETFL, Os.fcntlInt(file, OsConstants.F_GETFL, 0) or OsConstants.O_NONBLOCK)
+    }
+
+    private fun ready() {
+        do {
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            val wait = Wire.pollTime(remaining, cancelled())
+        } while (Os.poll(watch, wait) == 0)
+    }
+
+    fun input() = DataInputStream(object : InputStream() {
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) == -1) -1 else one[0].toInt() and 255
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            ready()
+            val n = Os.read(file, b, off, len)
+            return if (n == 0) -1 else n
+        }
+    }.buffered(32768))
+
+    fun output() = DataOutputStream(object : OutputStream() {
+        override fun write(value: Int) = write(byteArrayOf(value.toByte()))
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            var sent = 0
+            while (sent < len) {
+                ready()
+                // This nonblocking pipe has one writer per request. Offer the
+                // remaining stripe and account for short writes before polling again.
+                sent += Os.write(file, b, off + sent, len - sent)
+            }
+        }
+    }.buffered(32768))
+}
+
+internal fun allocatePixels(width: Int, height: Int): Bitmap {
+    Wire.bytes(width, height)
+    return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+}
+
+// Bounded stripes, independent of frame height. No codec or full-frame byte array.
+private inline fun stripes(bitmap: Bitmap, block: (Int, Int, IntArray, ByteBuffer) -> Unit) {
+    val rows = maxOf(1, 16384 / bitmap.width)
+    val colors = IntArray(rows * bitmap.width)
+    val bytes = ByteBuffer.allocate(colors.size * 4).order(ByteOrder.nativeOrder())
+    for (y in 0 until bitmap.height step rows) {
+        block(y, minOf(rows, bitmap.height - y), colors, bytes)
+    }
+}
+
+internal fun DataOutputStream.pixels(bitmap: Bitmap, slot: PdfPixelSlot?) {
+    try {
+        writeInt(bitmap.width)
+        writeInt(bitmap.height)
+        writeInt(Wire.bytes(bitmap.width, bitmap.height))
+        if (slot?.store(bitmap) == true) {
+            writeInt(1)
+            return
+        }
+        writeInt(0)
+        stripes(bitmap) { y, rows, colors, bytes ->
+            bitmap.getPixels(colors, 0, bitmap.width, 0, y, bitmap.width, rows)
+            val count = bitmap.width * rows
+            bytes.asIntBuffer().put(colors, 0, count)
+            write(bytes.array(), 0, count * 4)
+        }
+    } finally {
+        bitmap.recycle()
+    }
+}
+
+internal fun DataInputStream.pixels(width: Int, height: Int, slot: PdfPixelSlot? = null): Bitmap {
+    val (w, h) = Wire.pixelHeader(this, width, height)
+    val shared = Wire.shared(readInt(), slot != null, Wire.bytes(w, h))
+    val bitmap = allocatePixels(w, h)
+    try {
+        if (shared) {
+            requireNotNull(slot).copyInto(bitmap)
+            return bitmap
+        }
+        stripes(bitmap) { y, rows, colors, bytes ->
+            val count = w * rows
+            readFully(bytes.array(), 0, count * 4)
+            bytes.asIntBuffer().get(colors, 0, count)
+            bitmap.setPixels(colors, 0, w, 0, y, w, rows)
+        }
+        return bitmap
+    } catch (failure: Throwable) {
+        bitmap.recycle()
+        throw failure
+    }
+}

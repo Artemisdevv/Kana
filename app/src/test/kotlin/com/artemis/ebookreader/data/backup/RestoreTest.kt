@@ -191,7 +191,11 @@ class RestoreTest {
     }
 
     @Test fun writerReaderExactLimitsAndFinalByteCleanup() = runBlocking {
-        val sample = sample().copy(openExternal = { "external bytes".byteInputStream() })
+        val originalData = sample()
+        val external = originalData.rows.external.single()
+        val bound = external.copy(uri = "kana-linked:${"external bytes".fingerprint()}:${external.uri}")
+        val sample = originalData.copy(rows = originalData.rows.copy(external = listOf(bound)),
+            openExternal = { "external bytes".byteInputStream() })
         val original = archive(sample)
         val payloads = ZipFile(original).use { zip ->
             zip.entries().asSequence().associate { entry -> entry.name to zip.getInputStream(entry).use { it.readBytes() } }
@@ -325,7 +329,8 @@ class RestoreTest {
 
     @Test fun externalPdfIdentitySurvivesRestoreReplayAndRepeat() = runBlocking {
         val original = sample()
-        val pdf = original.rows.external.single().copy(checkpoint = "pdf:2:0:0.50:0.60:1.2:1")
+        val pdf = original.rows.external.single().copy(uri = "kana-linked:${"pdf bytes".fingerprint()}:content://secret",
+            checkpoint = "pdf:2:0:0.50:0.60:1.2:1")
         val data = original.copy(rows = BackupRows(external = listOf(pdf)),
             openExternal = { "pdf bytes".byteInputStream() })
         val options = RestoreOptions(setOf(Category.HISTORY))
@@ -349,6 +354,23 @@ class RestoreTest {
         next.rows = next.rows.copy(external = listOf(linked))
         next.apply(file, options)
         assertEquals(listOf(linked), next.rows.external)
+    }
+
+    @Test fun replacementBeforeBackupCannotRelinkOldPositionToNewBytes() = runBlocking {
+        val original = sample().rows.external.single()
+        val digest = "pdf A".fingerprint()
+        val bound = original.copy(uri = externalReadingKey(original.uri, digest))
+        val options = RestoreOptions(setOf(Category.HISTORY))
+        val file = archive(Snapshot(BackupRows(external = listOf(bound)), emptyMap(),
+            openExternal = { "pdf B".byteInputStream() }), options.categories)
+        val store = Store()
+        store.apply(file, options)
+        val restored = store.rows.external.single()
+        assertEquals(original.checkpoint, restored.checkpoint)
+        assertNull(restored.localDocument)
+        assertFalse(restored.ownsReadGrant)
+        assertTrue(restored.matchesDocument({ "pdf A".byteInputStream() }) {})
+        assertFalse(restored.matchesDocument({ "pdf B".byteInputStream() }) {})
     }
 
     @Test fun legacyExternalHistoryRemainsDetachedAndReadable() = runBlocking {

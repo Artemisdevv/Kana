@@ -140,7 +140,7 @@ class ShellNavigationTest {
             clickSettingsBack()
 
             clickSettingsRow(instrumentation.targetContext.getString(R.string.settings_about), "Preferences", "Data & storage", "General")
-            awaitNode { it.text?.toString() == "Free and open-source EPUB reader for Android." }
+            awaitNode { it.text?.toString() == instrumentation.targetContext.getString(R.string.settings_about_description) }
             val versionLabel = instrumentation.targetContext.getString(R.string.settings_brand_version, BuildConfig.VERSION_NAME)
             awaitNode { it.text?.toString() == versionLabel }
             clickSettingsRow("Open-source licenses", "Application information", "Links")

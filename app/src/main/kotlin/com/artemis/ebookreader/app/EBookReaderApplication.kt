@@ -87,8 +87,8 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
 
     override suspend fun pdfReadingSession(bookId: String?, uri: Uri) = if (ready.first { it != null } == true) pdfLibrary.pdfReadingSession(bookId, uri) else null
     override suspend fun isPdfInLibrary(uri: Uri) = ready.first { it != null } == true && pdfLibrary.isPdfInLibrary(uri)
-    override suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int) =
-        run { awaitLibrary(); pdfLibrary.addPdfToLibrary(uri, position, pageCount) }
+    override suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int, openedDigest: String?) =
+        run { awaitLibrary(); pdfLibrary.addPdfToLibrary(uri, position, pageCount, openedDigest) }
     override suspend fun pdfShareUri(uri: Uri, title: String) = pdfLibrary.pdfShareUri(uri, title)
     suspend fun relinkExternalPdf(key: String, uri: Uri): String {
         awaitLibrary()

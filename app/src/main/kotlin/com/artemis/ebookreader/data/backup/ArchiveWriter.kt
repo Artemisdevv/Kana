@@ -137,15 +137,14 @@ internal class ArchiveWriter(
             update(progress.copy(stage = Stage.EXTERNAL_PDFS, externalIndex = index + 1, externalTotal = references.size))
             val location = pdf.localDocument
             val expected = pdf.contentIdentity
-            val measured = if (location != null && snapshot.openExternal != null) {
+            val measured = if (expected != null && location != null && snapshot.openExternal != null) {
                 externalDigest({ snapshot.openExternal.invoke(location) }, checkActive) { count ->
                     update(progress.copy(bytes = progress.bytes + count))
                 }
             } else null
-            // A linked checkpoint belongs to the verified original even if the URI now serves different bytes.
-            if (location != null && (measured == null || expected != null && measured != expected) ||
-                location == null && expected == null) unavailable++
-            (expected ?: measured)?.let { identities[index.toString()] = JsonPrimitive(it) }
+            // Export can observe availability, never establish historical identity.
+            if (expected == null || location != null && measured != expected) unavailable++
+            expected?.let { identities[index.toString()] = JsonPrimitive(it) }
         }
         fun writeManifest(indexed: Sequence<Payload>, sink: (ByteArray) -> Unit) {
             val budget = JsonBudget(limits)

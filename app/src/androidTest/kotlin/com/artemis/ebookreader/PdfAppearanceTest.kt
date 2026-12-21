@@ -35,6 +35,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PdfAppearanceTest {
+    private val pdfClient = PdfClientMappings()
     @Test
     fun pdfChromeFollowsKanaAppearanceWithoutRecoloringThePage() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -131,12 +132,18 @@ class PdfAppearanceTest {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             }
             val viewport = assertColors(systemColors.surface.toArgb(), landscape = true)
+            pdfClient.verify()
             val automation = instrumentation.uiAutomation
+            // A landscape frame can be visible while the rotation animation
+            // still intercepts touches. Wait for the accessibility events to settle.
+            automation.waitForIdle(500, 5_000)
+            instrumentation.waitForIdleSync()
             val x = viewport.centerX()
             val quarter = viewport.height() / 4
-            automation.executeShellCommand(
+            val swipe = automation.executeShellCommand(
                 "input swipe $x ${viewport.bottom - quarter} $x ${viewport.top + quarter} 250",
-            ).close()
+            )
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(swipe).use { check(it.read() == -1) }
             val description = context.getString(PdfR.string.pdf_go_to_top)
             val end = SystemClock.uptimeMillis() + 5_000
             var button = automation.rootInActiveWindow?.findDescription(description)

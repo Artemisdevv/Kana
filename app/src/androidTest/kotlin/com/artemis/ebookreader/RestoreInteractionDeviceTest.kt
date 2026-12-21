@@ -8,6 +8,9 @@ import com.artemis.ebookreader.app.Selection
 import com.artemis.ebookreader.app.completionTime
 import com.artemis.ebookreader.data.backup.*
 import com.artemis.ebookreader.data.library.*
+import com.artemis.ebookreader.pdf.PdfiumDocumentOpener
+import com.artemis.ebookreader.pdf.reader.GuardedPdfSession
+import com.artemis.ebookreader.pdf.reader.PdfReaderPreferences
 import com.artemis.ebookreader.pdf.reader.PdfReadingPosition
 import com.artemis.ebookreader.publication.SavedLocation
 import java.io.File
@@ -47,6 +50,93 @@ class RestoreInteractionDeviceTest {
         } finally {
             context.deleteDatabase(name)
             root.deleteRecursively()
+        }
+    }
+
+    @Test fun ordinaryDescriptorSurvivesReplacementBeforeSaveAndRestore() = replacementHistory(false)
+
+    @Test fun savedHistorySurvivesReplacementBeforeBackup() = replacementHistory(true)
+
+    @Test fun externalGrantHeldBeforeSaveSurvivesRemovalAndRelink() = replacementHistory(true, preheld = true)
+
+    private fun replacementHistory(afterSave: Boolean, preheld: Boolean = false) {
+        val file = File(root, "changing.pdf")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.pdf-share", file)
+        val original = asset("text.pdf")
+        val replacement = original.copyOf().apply { this[7] = if (this[7] == 53.toByte()) 54 else 53 }
+        val digest = requireNotNull(externalDigest({ original.inputStream() }, {}))
+        val prefs = PdfReaderPreferences(context)
+        val enabled = prefs.externalHistory
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val resolver = context.contentResolver
+        val point = PdfReadingPosition(1, .3f, .4f, 1.5f)
+        try {
+            prefs.externalHistory = true
+            persistent({ dao, library ->
+                file.writeBytes(original)
+                context.grantUriPermission(context.packageName, uri, flags or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                if (preheld) resolver.takePersistableUriPermission(uri, flags)
+                val host = PdfLibraryIntegration(context, library, dao, scope)
+                val legacy = ExternalPdfReading(uri.toString(), "Legacy", 10, "pdf:1:0:0:0:1", 2, false)
+                dao.saveExternalPdfReading(legacy)
+                val session = host.pdfReadingSession(null, uri) as GuardedPdfSession
+                assertNull(session.position)
+                val (document, measured) = PdfiumDocumentOpener().openWithDigest(
+                    context, uri, true, android.os.CancellationSignal())
+                document.use {
+                    assertEquals(digest, measured)
+                    assertTrue(session.opened(measured))
+                    assertNull(session.position)
+                    fun replaceProviderFile() {
+                        check(File(root, "B.pdf").apply { writeBytes(replacement) }.renameTo(file))
+                    }
+                    if (!afterSave) replaceProviderFile()
+                    assertEquals(2, it.pageSizes().size)
+                    for (p in listOf(point.copy(page = 0, currentPageIndex = 0), point)) {
+                        session.save(p, 2, "Original")
+                        withTimeout(5000) {
+                            while (dao.externalPdfReading(uri.toString())?.checkpoint != p.encodePdfPosition()) delay(20)
+                        }
+                    }
+                    if (afterSave) replaceProviderFile()
+                }
+                val saved = requireNotNull(dao.externalPdfReading(uri.toString()))
+                assertEquals(digest, saved.contentIdentity)
+                assertEquals(!preheld, saved.ownsReadGrant)
+                assertEquals(legacy.checkpoint, dao.backupExternal().single { it.localDocument == null }.checkpoint)
+                val changed = host.pdfReadingSession(null, uri) as GuardedPdfSession
+                assertFalse(changed.opened(externalDigest({ file.inputStream() }, {})))
+                assertNull(changed.position)
+                assertTrue(runCatching { host.addPdfToLibrary(uri, point, 2, digest) }.isFailure)
+                assertTrue(dao.catalogBooks().isEmpty())
+                assertEquals(saved, dao.externalPdfReading(uri.toString()))
+                val selection = Selection(setOf(Category.HISTORY), replace = true)
+                assertEquals(BackupResult.Success(0, 2, 2), library.backupOperation().run(destination, selection.categories))
+                host.removeExternalReading(uri)
+                assertEquals(preheld, resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission })
+                val input = BackupInput { archive.inputStream() }
+                val preview = library.restoreOperation().inspect(input, selection.categories, replace = true)
+                assertTrue(library.restoreOperation().restore(input, selection.options(preview)) is RestoreResult.Success)
+                val detached = dao.backupExternal().single { it.contentIdentity == digest }
+                assertEquals(saved.checkpoint, detached.checkpoint)
+                assertFalse(detached.ownsReadGrant)
+                assertEquals(PdfLinkResult.Failed, host.relink(detached.uri, uri))
+                file.writeBytes(original)
+                assertEquals(PdfLinkResult.Linked, host.relink(detached.uri, uri))
+            }, { dao ->
+                val saved = requireNotNull(dao.externalPdfReading(uri.toString()))
+                assertEquals(digest, saved.contentIdentity)
+                assertEquals(point, decodePdfPosition(saved.checkpoint))
+                assertEquals(!preheld, saved.ownsReadGrant)
+                assertTrue(resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission })
+            })
+        } finally {
+            scope.cancel()
+            prefs.externalHistory = enabled
+            if (resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission })
+                resolver.releasePersistableUriPermission(uri, flags)
+            context.revokeUriPermission(uri, flags)
         }
     }
 

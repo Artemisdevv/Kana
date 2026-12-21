@@ -223,7 +223,10 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
                 lastY = event.y
                 hasLastPoint = true
                 velocityTracker?.recycle()
-                velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                // A pinch's remaining finger carries radial velocity, not pan momentum.
+                // Resume fling tracking only on the next fresh single-pointer gesture.
+                velocityTracker = if (event.actionMasked == MotionEvent.ACTION_DOWN)
+                    VelocityTracker.obtain().apply { addMovement(event) } else null
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                     gestureStartX = event.x
                     gestureStartY = event.y

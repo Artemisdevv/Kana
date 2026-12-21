@@ -1,6 +1,7 @@
 package com.artemis.ebookreader.pdf.reader
 
 import android.graphics.Color
+import androidx.compose.foundation.clickable
 import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
@@ -165,6 +166,7 @@ class PdfReaderActivity : ComponentActivity() {
     private var currentUri: android.net.Uri? = null
     private var externalDocument = false
     private var needsReopen = false
+    private var retryParser by mutableStateOf(false)
     private var stoppedAnchor: ReadingAnchor? = null
     private var resolvedTitle: String? = null
     private var lastBoundsPage = RecyclerView.NO_POSITION
@@ -271,7 +273,7 @@ class PdfReaderActivity : ComponentActivity() {
                 state.getFloat(STATE_SCALE, 1f),
             ) else null
         }
-        coordinator = PdfRenderCoordinator(this)
+        coordinator = PdfRenderCoordinator(this, ::parserLost)
         pages = ZoomablePdfRecyclerView(this).apply {
             contentDescription = "PDF document pages"
             layoutManager = createPageLayoutManager()
@@ -533,7 +535,9 @@ class PdfReaderActivity : ComponentActivity() {
                             text = readerStatus,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                            modifier = Modifier.align(Alignment.Center).clickable(enabled = retryParser) {
+                                currentUri?.let { openDocument(it, stoppedAnchor, searchQuery, resolvedTitle) }
+                            }.padding(24.dp),
                         )
                     }
                     if (controlsVisible && !searchToolbarVisible) {
@@ -915,14 +919,9 @@ class PdfReaderActivity : ComponentActivity() {
                             // below the final page), while preserving fractionY where it fits.
                             val sy = pageTop - child.top.toFloat()
                             val ph = pageHeight(pageSizes[page])
-                            val effectivePageTop = pageTop + anchor.fractionY * ph -
-                                viewportHeight.toFloat() / (2f * anchor.scale)
-                            val docTopClamped = continuousPageScrollStart(
-                                pageTop = effectivePageTop,
-                                topPadding = pages.paddingTop.toFloat(),
-                                viewportHeight = viewportHeight.toFloat(),
-                                scale = anchor.scale,
-                                contentHeight = pages.documentContentHeight,
+                            val docTopClamped = continuousAnchorScroll(
+                                pageTop, ph, anchor.fractionY, viewportHeight.toFloat(),
+                                anchor.scale, pages.documentContentHeight,
                             )
                             (sy - docTopClamped) * anchor.scale
                         }
@@ -939,12 +938,32 @@ class PdfReaderActivity : ComponentActivity() {
         awaitLayout()
     }
 
+    private fun parserLost() {
+        main.removeCallbacks(saveCheckpoint)
+        checkpointScheduled = false
+        stoppedAnchor = currentReadingAnchor().takeIf { (readingSession as? GuardedPdfSession)?.verified != false }
+        cancelAnchorRestore()
+        main.removeCallbacks(searchDebounce)
+        pageTurnAnimator?.cancel()
+        pages.cancelZoomWork()
+        pageSizes = emptyList()
+        hasPages = false
+        pages.stopScroll()
+        clearSearchState()
+        adapter.clearAttached()
+        adapter.submit(emptyList())
+        sharpPlans.clear()
+        retryParser = true
+        readerStatus = "PDF reader stopped. Tap to reopen."
+    }
+
     private fun openDocument(
         uri: android.net.Uri,
         savedAnchor: ReadingAnchor? = null,
         savedQuery: String = "",
         title: String? = null,
     ) {
+        retryParser = false
         currentUri = uri
         resolvedTitle = title?.takeIf(String::isNotBlank)
         documentTitle = resolvedTitle ?: if (externalDocument) "PDF document" else
@@ -974,9 +993,9 @@ class PdfReaderActivity : ComponentActivity() {
         pages.scrollToPosition(0)
         val guard = readingSession as? GuardedPdfSession
         guard?.beginOpen()
-        coordinator.open(uri, resolvedTitle, externalDocument, guard?.expectedDigest != null) { result ->
+        coordinator.open(uri, resolvedTitle, externalDocument, guard?.fingerprint == true) { result ->
             result.onSuccess { opened ->
-                if (guard?.expectedDigest != null) {
+                if (guard?.fingerprint == true) {
                     if (!guard.opened(opened.digest)) {
                         pendingAnchor = null
                         stoppedAnchor = null
@@ -1046,7 +1065,7 @@ class PdfReaderActivity : ComponentActivity() {
                 searchComplete = true
                 android.util.Log.i("PdfSearch", "completed pages=${pageSizes.size} matches=$searchTotal elapsedMs=${update.elapsedMs}")
             } else {
-                searchTotal += update.matchCount
+                searchTotal = (searchTotal.toLong() + update.matchCount).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 update.matches.forEach { rects ->
                     if (rects.isNotEmpty() && searchMatches.size < MAX_STORED_MATCHES && storedSearchRects + rects.size <= MAX_STORED_SEARCH_RECTS) {
                         val match = SearchMatch(searchMatches.size, update.page, rects)
@@ -1455,7 +1474,7 @@ class PdfReaderActivity : ComponentActivity() {
         checkpointScheduled = false
         persistCheckpoint()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (externalDocument && currentUri != null && !isFinishing) {
+        if (externalDocument && currentUri != null && !isFinishing && !retryParser) {
             stoppedAnchor = currentReadingAnchor().takeIf { (readingSession as? GuardedPdfSession)?.verified != false }
             needsReopen = true
             main.removeCallbacks(searchDebounce)
@@ -1528,7 +1547,9 @@ class PdfReaderActivity : ComponentActivity() {
         addingToLibrary = true
         lifecycleScope.launch {
             try {
-                val added = host.addPdfToLibrary(uri, anchor.position(), count)
+                val guard = readingSession as? GuardedPdfSession
+                val digest = if (guard?.fingerprint == true) requireNotNull(guard.openedDigest) else null
+                val added = host.addPdfToLibrary(uri, anchor.position(), count, digest)
                 bookId = added.bookId
                 readingSession = added.session
                 currentUri = added.uri

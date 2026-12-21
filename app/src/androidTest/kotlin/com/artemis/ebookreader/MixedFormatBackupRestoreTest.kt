@@ -23,6 +23,7 @@ import org.junit.Test
 import org.readium.r2.shared.util.use
 
 class MixedFormatBackupRestoreTest {
+    private val pdfClient = PdfClientMappings()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context = instrumentation.targetContext
@@ -183,6 +184,7 @@ class MixedFormatBackupRestoreTest {
                     RestoreOptions(Category.full, replace = false)
                 )
                 assertTrue("Restore should succeed: $restoreResult", restoreResult is RestoreResult.Success)
+                pdfClient.verify()
                 val restoreSuccess = restoreResult as RestoreResult.Success
                 assertEquals(Recovery.NONE, restoreSuccess.recovery)
 

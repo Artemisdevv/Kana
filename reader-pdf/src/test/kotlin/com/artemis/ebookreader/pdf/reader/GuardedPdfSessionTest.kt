@@ -27,6 +27,26 @@ class GuardedPdfSessionTest {
         assertEquals(1, writes)
     }
 
+    @Test fun ordinaryOpenPinsDescriptorAcrossWritesAndRejectsReplacementOnReopen() {
+        val guard = GuardedPdfSession(delegate, fingerprint = true)
+        assertFalse(guard.opened(null))
+        guard.save(point, 6, "unknown")
+        assertEquals(0, writes)
+        assertTrue(guard.opened("A"))
+        repeat(20) { guard.save(point.copy(y = it / 20f), 6, "original") }
+        assertEquals("A", guard.expectedDigest)
+        guard.beginOpen()
+        guard.save(point, 6, "pending")
+        assertFalse(guard.opened("B"))
+        assertEquals("A", guard.expectedDigest)
+        assertNull(guard.position)
+        guard.save(point, 6, "replacement")
+        assertEquals(20, writes)
+        guard.beginOpen()
+        assertTrue(guard.opened("A"))
+        assertEquals(point, guard.position)
+    }
+
     @Test fun importedSessionRetainsPositionAndGeneration() {
         val guard = GuardedPdfSession(delegate, generation = 5L)
         guard.beginOpen()

@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application>
+        <service
+            android:name="com.artemis.ebookreader.pdf.isolation.ParserProbeService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:useAppZygote="true"
+            android:process=":pdf_test_probe" />
+    </application>
+</manifest>

@@ -9,7 +9,7 @@ import android.os.CancellationSignal
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.LruCache
-import com.artemis.ebookreader.pdf.PdfInput
+import com.artemis.ebookreader.pdf.isolation.RemotePdfSession
 import com.artemis.ebookreader.pdf.PdfDocumentSession
 import com.artemis.ebookreader.pdf.PdfPageSize
 import com.artemis.ebookreader.pdf.PdfiumDocumentOpener
@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /** One PDFium worker, viewport-prioritized requests and a shared byte budget for pages and tiles. */
-internal class PdfRenderCoordinator(context: Context) {
+internal class PdfRenderCoordinator(context: Context, private val onParserLost: () -> Unit = {}) {
     data class OpenResult(val sizes: List<PdfPageSize>, val elapsedMs: Long, val title: String, val digest: String? = null)
     data class SearchUpdate(
         val page: Int,
@@ -68,19 +68,20 @@ internal class PdfRenderCoordinator(context: Context) {
     @Volatile private var generation = 0L
     @Volatile private var searchGeneration = 0L
     @Volatile private var openPageCount = 0
-    private var pendingOpen: CancellationSignal? = null
+    private var sessionSignal: CancellationSignal? = null
     private var renders = 0L
     fun open(uri: Uri, title: String?, external: Boolean, fingerprint: Boolean = false, callback: (Result<OpenResult>) -> Unit) {
         val requestGeneration = invalidateDocument()
         val signal = CancellationSignal()
-        pendingOpen = signal
+        sessionSignal = signal
         worker.execute(PriorityTask(2, sequence.getAndIncrement()) {
             if (generation != requestGeneration) return@PriorityTask
             val started = System.nanoTime()
             val result = runCatching {
                 closeSession()
-                val open = { PdfiumDocumentOpener().open(appContext, uri, external, signal) }
-                val (opened, digest) = if (fingerprint) PdfInput.observeDigest(signal, open) else open() to null
+                val opener = PdfiumDocumentOpener()
+                val (opened, digest) = if (fingerprint) opener.openWithDigest(appContext, uri, external, signal)
+                    else opener.open(appContext, uri, external, signal) to null
                 try {
                     val sizes = opened.pageSizes()
                     signal.throwIfCanceled()
@@ -98,8 +99,17 @@ internal class PdfRenderCoordinator(context: Context) {
             }
             main.post {
                 if (generation == requestGeneration) {
-                    pendingOpen = null
                     callback(result)
+                    if (result.isSuccess && generation == requestGeneration) {
+                        (session as? RemotePdfSession)?.watch {
+                            main.post {
+                                if (generation == requestGeneration) {
+                                    closeDocument()
+                                    onParserLost()
+                                }
+                            }
+                        }
+                    }
                 }
             }
         })
@@ -112,8 +122,8 @@ internal class PdfRenderCoordinator(context: Context) {
             ++searchGeneration
             ++generation
         }
-        pendingOpen?.cancel()
-        pendingOpen = null
+        sessionSignal?.cancel()
+        sessionSignal = null
         baseDesired.clear()
         sharpDesired.clear()
         scheduleDesired()

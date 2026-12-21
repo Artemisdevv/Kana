@@ -546,6 +546,51 @@ class PdfReaderUiTest {
         }
     }
 
+    @Test
+    fun lostParserReopensAtLastPageAndPreservesPinnedPixels() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val file = File.createTempFile("parser-resume", ".pdf", context.cacheDir)
+        instrumentation.context.assets.open("text.pdf").use { input -> file.outputStream().use(input::copyTo) }
+        PdfReaderPreferences(context).paginated = true
+        val activity = instrumentation.startActivitySync(
+            Intent(context, PdfReaderActivity::class.java).setData(Uri.fromFile(file))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PdfReaderActivity
+        fun Any.field(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+        try {
+            awaitMain { activity.pageCountForDiagnostics == 2 }
+            instrumentation.runOnMainSync {
+                activity.javaClass.getDeclaredMethod("navigateToPage", Integer.TYPE).apply {
+                    isAccessible = true
+                }.invoke(activity, 1)
+            }
+            awaitMain { activity.modeReadyForDiagnostics && activity.readingPointForDiagnostics().first == 1 }
+            instrumentation.runOnMainSync {
+                val coordinator = activity.field("coordinator") as com.artemis.ebookreader.pdf.reader.PdfRenderCoordinator
+                val image = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+                coordinator.pin(image)
+                coordinator.pin(image)
+                coordinator.javaClass.getDeclaredMethod("recycleIfUnpinned", android.graphics.Bitmap::class.java)
+                    .apply { isAccessible = true }.invoke(coordinator, image)
+                coordinator.unpin(image)
+                assertFalse(image.isRecycled)
+                coordinator.unpin(image)
+                assertTrue(image.isRecycled)
+                val connection = requireNotNull(coordinator.field("session")).field("connection")
+                (connection as android.os.IBinder.DeathRecipient).binderDied()
+            }
+            val retry = UiDevice.getInstance(instrumentation).findObject(UiSelector().textContains("Tap to reopen"))
+            assertTrue(retry.waitForExists(10000))
+            retry.click()
+            awaitMain { activity.pageCountForDiagnostics == 2 && activity.modeReadyForDiagnostics && activity.readingPointForDiagnostics().first == 1 }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            PdfReaderPreferences(context).paginated = false
+            file.delete()
+        }
+    }
+
     private fun awaitIme(activity: PdfReaderActivity, visible: Boolean) = awaitMain {
         ViewCompat.getRootWindowInsets(activity.window.decorView)
             ?.isVisible(WindowInsetsCompat.Type.ime()) == visible

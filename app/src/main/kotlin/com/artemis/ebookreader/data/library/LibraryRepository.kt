@@ -791,7 +791,7 @@ internal class LibraryRepository(
 
     suspend fun importBook(uri: Uri): ImportResult = importDocument(uri).result
 
-    suspend fun importDocument(uri: Uri, requirePdf: Boolean = false, matching: Book? = null): ImportedBookResult = withContext(Dispatchers.IO) {
+    suspend fun importDocument(uri: Uri, requirePdf: Boolean = false, matching: Book? = null, expectedPdf: String? = null): ImportedBookResult = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val name = try {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -810,7 +810,7 @@ internal class LibraryRepository(
             null
         }
         val sourceName = name ?: uri.takeIf { it.scheme == "file" }?.lastPathSegment
-        importDocument(sourceName, mime.equals(BookFormat.Pdf.mimeType, ignoreCase = true), requirePdf, matching) {
+        importDocument(sourceName, mime.equals(BookFormat.Pdf.mimeType, ignoreCase = true), requirePdf, matching, expectedPdf) {
             if (requirePdf && uri.scheme == "file") {
                 ParcelFileDescriptor.AutoCloseInputStream(PdfiumDocumentOpener().openPublicPdf(context, uri))
             } else resolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable)
@@ -842,7 +842,8 @@ internal class LibraryRepository(
         importDocument(sourceName, pdfHint = false, requirePdf = false, source = source).result
 
     private suspend fun importDocument(
-        sourceName: String?, pdfHint: Boolean, requirePdf: Boolean, matching: Book? = null, source: () -> InputStream,
+        sourceName: String?, pdfHint: Boolean, requirePdf: Boolean, matching: Book? = null,
+        expectedPdf: String? = null, source: () -> InputStream,
     ): ImportedBookResult =
         withContext(Dispatchers.IO) {
             recover()
@@ -858,6 +859,8 @@ internal class LibraryRepository(
                             .also { output.fd.sync() }
                     }
                 }
+                // Reopening a provider for import may yield a different document.
+                if (expectedPdf != null) require(copied.sha256 == expectedPdf)
                 if (matching != null) {
                     val asset = requireNotNull(dao.file(matching.assetSha256))
                     require(copied.sha256 == (asset.sourceSha256 ?: asset.sha256))

@@ -4,6 +4,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ContinuousPageDestinationTest {
+    @Test fun paddedSecondPageRoundTripsViewportCentreAtZoom() {
+        val top = 8f + 1397 + 20
+        val fraction = .5318142f
+        val scroll = continuousAnchorScroll(top, 1397, fraction, 2100f, 1.8f, 2850f)
+        assertEquals(fraction, (scroll + 2100f / 3.6f - top) / 1397, .000001f)
+        assertEquals(0f, continuousAnchorScroll(8f, 1397, 0f, 600f, 2f, 2850f), 0f)
+        assertEquals(2550f, continuousAnchorScroll(top, 1397, 1f, 600f, 2f, 2850f), 0f)
+    }
+
     @Test
     fun topAlignsMiddlePageWhenNaturalScrollAllowsIt() {
         assertEquals(

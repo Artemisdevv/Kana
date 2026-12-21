@@ -1,5 +1,6 @@
 package com.artemis.ebookreader
 
+import com.artemis.ebookreader.pdf.reader.GuardedPdfSession
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.PointF
@@ -90,6 +91,7 @@ import org.readium.r2.shared.util.mediatype.MediaType
 import org.readium.r2.shared.util.use
 
 class ReadingWorkflowTest {
+    private val pdfClient = PdfClientMappings()
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "workflow-${UUID.randomUUID()}.db"
     private val files = File(context.cacheDir, name)
@@ -139,6 +141,7 @@ class ReadingWorkflowTest {
         val corrupt = File(files, "Corrupt.pdf").apply { writeText("%PDF-1.4\nMissing pages") }
         val uris = listOf(report, epub, unreadable, corrupt, report).map(Uri::fromFile)
         assertEquals(ImportSummary(2, 1, 0, 2), library.importBooks(uris))
+        pdfClient.verify()
         val entry = library.library.first().single { it.format == "pdf" }
         val book = entry.book
         assertEquals("Field report", book.title)
@@ -247,20 +250,24 @@ class ReadingWorkflowTest {
         val dao = database.libraryDao()
         val integration = PdfLibraryIntegration(context, library, dao, scope)
         val uri = Uri.parse("content://invalid.kana.test/reading.pdf")
+        suspend fun verified() = (integration.pdfReadingSession(null, uri) as GuardedPdfSession).also {
+            assertNull(it.position)
+            assertTrue(it.opened("a".repeat(64)))
+        }
         val point = PdfReadingPosition(1, .3f, .4f, 2.2f)
         try {
             preferences.externalHistory = false
-            checkNotNull(integration.pdfReadingSession(null, uri)).save(point, 3, "Reading.pdf")
+            verified().save(point, 3, "Reading.pdf")
             withContext(Dispatchers.Main) { Unit }
             assertNull(dao.externalPdfReading(uri.toString()))
             assertTrue(library.externalPdfHistory.first().isEmpty())
 
             preferences.externalHistory = true
-            checkNotNull(integration.pdfReadingSession(null, uri)).save(point, 3, "Reading.pdf")
+            verified().save(point, 3, "Reading.pdf")
             val saved = withTimeout(5_000) { library.externalPdfHistory.first { it.size == 1 }.single() }
             assertEquals(uri.toString(), saved.uri)
             assertFalse(saved.ownsReadGrant)
-            assertEquals(point, integration.pdfReadingSession(null, uri)?.position)
+            assertEquals(point, verified().position)
             assertTrue(library.library.first().isEmpty())
             assertTrue(library.recent.first().isEmpty())
 

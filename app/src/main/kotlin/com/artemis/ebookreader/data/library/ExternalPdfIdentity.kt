@@ -11,7 +11,12 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 
 // v9 uses the external history primary key for local references. Only a local picker
-// result may become a link. Neither key nor provider location is portable.
+// result may relink a detached row. New reads use the same digest-bound key.
+internal fun externalReadingKey(location: String, digest: String): String {
+    require(Sha256Pattern.matches(digest))
+    return "$LinkedPrefix$digest:$location"
+}
+
 internal const val DetachedPrefix = "kana-detached:"
 internal const val LinkedPrefix = "kana-linked:"
 
@@ -26,7 +31,7 @@ internal val ExternalPdfReading.localDocument: String?
     get() = when {
         uri.startsWith(DetachedPrefix) -> null
         uri.startsWith(LinkedPrefix) -> uri.removePrefix(LinkedPrefix).substringAfter(':', "")
-            .takeIf { contentIdentity != null && it.startsWith("content://") }
+            .takeIf { contentIdentity != null && (it.startsWith("content://") || it.startsWith("file:")) }
         else -> uri
     }
 

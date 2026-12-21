@@ -27,17 +27,30 @@ interface PdfReadingSession {
 class GuardedPdfSession(
     private val delegate: PdfReadingSession,
     val generation: Long? = null,
-    internal val expectedDigest: String? = null,
+    expectedDigest: String? = null,
+    fingerprint: Boolean = false,
     internal val awaitInvalidation: (suspend () -> Unit)? = null,
 ) : PdfReadingSession {
-    internal var verified = expectedDigest == null
+    internal val fingerprint = fingerprint || expectedDigest != null
+
+    // Pin the first successful external open for the lifetime of this session.
+    var expectedDigest: String? = expectedDigest
+        private set
+    var openedDigest: String? = null
+        private set
+    internal var verified = !this.fingerprint
         private set
     override val position get() = if (verified) delegate.position else null
 
-    internal fun beginOpen() { verified = expectedDigest == null }
+    internal fun beginOpen() {
+        openedDigest = null
+        verified = !fingerprint
+    }
 
-    internal fun opened(digest: String?): Boolean {
-        verified = expectedDigest == null || expectedDigest == digest
+    fun opened(digest: String?): Boolean {
+        openedDigest = digest
+        if (fingerprint && expectedDigest == null) expectedDigest = digest
+        verified = !fingerprint || digest != null && expectedDigest == digest
         return verified
     }
 
@@ -56,7 +69,7 @@ data class PdfLibraryAddition(
 interface PdfReaderHost {
     suspend fun pdfReadingSession(bookId: String?, uri: Uri): PdfReadingSession?
     suspend fun isPdfInLibrary(uri: Uri): Boolean
-    suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int): PdfLibraryAddition
+    suspend fun addPdfToLibrary(uri: Uri, position: PdfReadingPosition, pageCount: Int, openedDigest: String? = null): PdfLibraryAddition
     suspend fun pdfShareUri(uri: Uri, title: String): Uri
 }
 
