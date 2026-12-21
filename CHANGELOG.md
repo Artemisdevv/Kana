@@ -1,5 +1,13 @@
 # Kana changelog
 
+## v2.0.0
+
+- Import DRM-free FB2, zipped FB2, MOBI and AZW3 books alongside your EPUBs and PDFs.
+- Back up your library, reading positions, bookmarks and highlights to a file. Review the backup before restoring it. Restoring replaces the current library.
+- Kana now opens PDFs in a separate process. If the PDF reader stops, tap to reopen the document.
+- When a PDF opened from another app changes, Kana keeps your saved position tied to the original file.
+- Enjoy more reliable scrolling and zooming in PDFs and a smaller app download.
+
 ## v1.3.1
 
 ### PDF Continuous scrolling fixes (hotfix)
