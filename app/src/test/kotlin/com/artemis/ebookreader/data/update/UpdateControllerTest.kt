@@ -1,6 +1,10 @@
 package com.artemis.ebookreader.data.update
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import kotlinx.coroutines.flow.flow
 import com.artemis.ebookreader.data.preferences.UpdatePreferences
 import com.artemis.ebookreader.data.preferences.UpdateSettings
 import com.artemis.ebookreader.data.preferences.shouldPromptForRelease
@@ -48,6 +52,37 @@ class UpdateControllerTest {
             second.cancel()
             second.join()
         }
+    }
+
+    @Test fun unreadablePreferencesBlockAutomaticNetworkUntilNextProcessButAllowManual() = runBlocking {
+        var reads = 0
+        var failed = true
+        val settings = UpdateSettings(object : DataStore<Preferences> {
+            override val data = flow {
+                reads++
+                if (failed) throw IOException("unavailable")
+                emit(emptyPreferences())
+            }
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                error("A failed read must not write defaults")
+        })
+        var requests = 0
+        val http = FixtureHttp({ _, _ -> requests++; "[]".toByteArray() })
+        val first = controller(settings, http, this)
+        repeat(3) {
+            first.startAutomaticCheck()
+            withTimeout(3000) { first.awaitAutomaticCheckSettled() }
+        }
+        assertEquals(1, reads)
+        assertEquals(0, requests)
+        first.manualCheck()
+        withTimeout(3000) { first.status.first { it == UpdateStatus.Current } }
+        assertEquals(1, requests)
+        failed = false
+        val next = controller(settings, http, this)
+        next.startAutomaticCheck()
+        withTimeout(3000) { next.awaitAutomaticCheckSettled() }
+        assertEquals(2, requests)
     }
 
     @Test fun dismissalPersistsAcrossStoreReopenAndAllowsANewerRelease() = runBlocking {

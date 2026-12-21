@@ -20,8 +20,8 @@ internal interface UpdatePreferences {
 
 internal class UpdateSettings(private val store: DataStore<Preferences>) : UpdatePreferences {
     override val automatic = store.data
-        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { it[automaticKey] ?: true }
+        .catch { if (it is IOException) emit(false) else throw it }
     override val dismissedReleaseCode = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { it[dismissedReleaseKey] }
