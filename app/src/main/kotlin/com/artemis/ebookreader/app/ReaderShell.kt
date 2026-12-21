@@ -464,7 +464,7 @@ internal fun ReaderShell(
                                 SettingsSplitPane(
                                     page = settingsPage,
                                     directive = paneDirective,
-                                    list = { showPage(null, settingsPage?.parent ?: settingsPage) },
+                                    list = { showPage(null, generateSequence(settingsPage) { it.parent }.lastOrNull()) },
                                     detail = { details(true) },
                                 )
                             } else {

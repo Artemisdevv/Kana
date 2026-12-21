@@ -4,6 +4,15 @@ import android.content.Intent
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.artemis.ebookreader.feature.library.FileTypeGroup
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
@@ -71,6 +80,55 @@ class LibraryLayoutSettingsTest {
             }
         } finally {
             file.delete()
+        }
+    }
+
+    @Test
+    fun fileTypeRowsAdaptWithoutMovingWhenToggled() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        ) as MainActivity
+        val scale = mutableStateOf(1f)
+        val included = mutableStateOf(BookFormat.entries.toSet())
+        val labels = listOf("EPUB", "PDF", "FB2", "MOBI", "AZW3")
+        suspend fun bounds() = labels.map { awaitTitle(automation::getRootInActiveWindow, it) }
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
+                        EBookReaderTheme {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                FileTypeGroup(included.value) { format, checked ->
+                                    included.value = if (checked) included.value + format else included.value - format
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val normal = bounds()
+            assertEquals(listOf(3, 2), normal.groupingBy { it.top }.eachCount().values.toList())
+            instrumentation.runOnMainSync { included.value = setOf(BookFormat.Pdf) }
+            automation.waitForIdle(350, 5000)
+            assertEquals(normal, bounds())
+            instrumentation.runOnMainSync { scale.value = 1.8f }
+            automation.waitForIdle(350, 5000)
+            val large = withTimeout(5000) {
+                var current = bounds()
+                while (current.first().height() <= normal.first().height()) {
+                    delay(80)
+                    current = bounds()
+                }
+                current
+            }
+            assertTrue("Large label bounds: $large", large.map { it.top }.distinct().size >= 3)
+            assertTrue(large.all { it.height() == large.first().height() && it.width() > 0 })
+            assertTrue(large.zipWithNext().none { (a, b) -> Rect.intersects(a, b) })
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
         }
     }
 

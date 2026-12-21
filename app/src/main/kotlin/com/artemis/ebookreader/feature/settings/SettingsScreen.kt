@@ -99,12 +99,17 @@ internal enum class SettingsPage(
     Updates(R.string.settings_updates_page, R.string.settings_updates_page_summary, R.drawable.ic_settings_updates),
     About(R.string.settings_about, R.string.settings_about_summary, R.drawable.ic_settings_info),
     Licenses(R.string.settings_licenses, R.string.settings_licenses_summary, R.drawable.ic_settings_license),
+    ReaderAppearance(R.string.appearance, R.string.ebook_appearance_summary, R.drawable.ic_ebook_palette),
+    Typography(R.string.ebook_typography, R.string.ebook_typography_summary, R.drawable.ic_ebook_typography),
+    Spacing(R.string.ebook_spacing, R.string.ebook_spacing_summary, R.drawable.ic_ebook_align),
+    Behavior(R.string.reader_behavior, R.string.ebook_behavior_summary, R.drawable.ic_book),
     FontFamily(R.string.reader_font_family, R.string.reader_font_family_summary, R.drawable.ic_book);
 
     val parent: SettingsPage? get() = when (this) {
         FullBackup, DataBackup -> Backup
         Licenses -> About
-        FontFamily -> Reading
+        FontFamily -> Typography
+        ReaderAppearance, Typography, Spacing, Behavior -> Reading
         else -> null
     }
 }
@@ -130,9 +135,9 @@ internal fun SettingsScreen(
 ) {
     val updaterStatus by updates.status.collectAsStateWithLifecycle()
     val updateIndicator = updaterStatus is UpdateStatus.Available || updaterStatus is UpdateStatus.Ready
-    if (page == SettingsPage.Reading) {
+    if (page == SettingsPage.Reading || page?.parent == SettingsPage.Reading) {
         ReadingPreferences(readerAppearance, scope, Modifier.fillMaxSize(), bottomPadding = bottomPadding,
-            onOpenFontFamily = { onOpenPage(SettingsPage.FontFamily) })
+            page = requireNotNull(page), onOpenPage = onOpenPage)
         return
     }
     if (page == SettingsPage.FontFamily) {
@@ -157,7 +162,8 @@ internal fun SettingsScreen(
             SettingsPage.Updates -> UpdateSettingsPage(updates, onShowUpdate)
             SettingsPage.About -> ApplicationInfo(updates.installedVersion, onOpenPage)
             SettingsPage.Licenses -> OpenSourceLicenses()
-            SettingsPage.Reading -> Unit
+            SettingsPage.Reading, SettingsPage.ReaderAppearance, SettingsPage.Typography,
+            SettingsPage.Spacing, SettingsPage.Behavior -> Unit
         }
     }
 }

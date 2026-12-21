@@ -97,13 +97,13 @@ class ShellNavigationTest {
             clickTab("Settings")
             val preferences = awaitNode { it.isClickable && it.hasLabel(epubPreferences) }
             assertTrue(preferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            awaitNode { it.text?.toString() == "Reader Theme" }
+            openEbookCategory("Typography")
             val fontFamily = awaitNode { it.isClickable && it.hasLabel("Font family") }
             assertTrue(fontFamily.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             awaitNode { it.text?.toString() == "The quick brown fox jumps over the lazy dog." }
             awaitNode { it.text?.toString() == "Publisher default" }
             automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
-            awaitNode { it.text?.toString() == "Reader Theme" }
+            awaitNode { it.text?.toString() == "Font size" }
 
             val tabs = listOf("Home", "Library", "History", "Settings").map { label ->
                 val tab = awaitNode("tab $label") { (it.isClickable || it.isSelected) && it.hasLabel(label) }
@@ -133,9 +133,10 @@ class ShellNavigationTest {
         val readingPreferences = awaitNode { it.isClickable && it.hasLabel(epubPreferences) }
         assertNull(automation.rootInActiveWindow?.find { it.text?.toString() == "Fullscreen Reading" })
         assertTrue(readingPreferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        awaitNode { it.text?.toString() == "Typography" }
+        openEbookCategory("Appearance")
         awaitNode { it.text?.toString() == "Reader Theme" }
         awaitNode { it.text?.toString() == "Fullscreen Reading" }
-        awaitNode { it.text?.toString() == "Font size" }
         assertNull(automation.rootInActiveWindow?.find { it.isClickable && it.hasLabel("Text") })
 
         instrumentation.runOnMainSync { activity.recreate() }
@@ -143,6 +144,17 @@ class ShellNavigationTest {
         awaitNode { it.text?.toString() == "Reader Theme" }
 
         automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+        awaitNode { it.text?.toString() == "Spacing & layout" }
+        openEbookCategory("Spacing & layout")
+        awaitNode { it.text?.toString() == "Reading mode" }
+        clickSettingsBack()
+        openEbookCategory("Reading behavior")
+        awaitNode { it.text?.toString() == "Keep screen awake" }
+        awaitNode { it.text?.toString() == "Show page numbers" }
+        awaitNode { it.text?.toString() == "Show battery indicator" }
+        clickSettingsBack()
+        awaitNode { it.text?.toString() == "Typography" }
+        clickSettingsBack()
         awaitNode { it.isClickable && it.hasLabel(epubPreferences) }
         val libraryPreferences = awaitNode { it.isClickable && it.hasLabel("Library preferences") }
         assertTrue(libraryPreferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
@@ -193,6 +205,13 @@ class ShellNavigationTest {
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }
+    }
+
+    private fun openEbookCategory(label: String) {
+        awaitNode { it.text?.toString() == "Typography" }
+        automation.waitForIdle(350, 5000)
+        val row = awaitNode(label) { it.isClickable && it.hasLabel(label) }
+        assertTrue(row.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
     private fun clickSettingsBack() {

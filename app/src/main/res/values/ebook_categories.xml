@@ -1,0 +1,11 @@
+<resources>
+    <string name="ebook_appearance_summary">Reader theme and fullscreen</string>
+    <string name="ebook_typography">Typography</string>
+    <string name="ebook_typography_summary">Font family, size and weight</string>
+    <string name="ebook_spacing">Spacing &amp; layout</string>
+    <string name="ebook_spacing_summary">Reading mode, margins and spacing</string>
+    <string name="ebook_behavior_summary">Screen, page numbers and battery</string>
+    <string name="ebook_display">Display</string>
+    <string name="ebook_page_layout">Page layout</string>
+    <string name="ebook_text_spacing">Text spacing</string>
+</resources>
