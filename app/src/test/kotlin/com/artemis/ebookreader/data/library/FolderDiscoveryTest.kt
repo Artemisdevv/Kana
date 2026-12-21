@@ -30,6 +30,7 @@ class FolderDiscoveryTest {
             }
         }, setOf("book.PDf" to 42L))
         assertEquals(ScanCounts(5, 7, 2, 2), scan.counts)
+        assertEquals(42L, scan.books.first().size)
         assertTrue(scan.books.first().possibleMatch)
         assertFalse(scan.books[1].possibleMatch)
         assertEquals("Series/Vol/", scan.books.last().path)

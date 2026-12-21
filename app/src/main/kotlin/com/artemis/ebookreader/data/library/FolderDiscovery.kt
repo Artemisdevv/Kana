@@ -14,6 +14,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 internal data class FolderBook(
     val id: String, val name: String, val path: String, val format: String, val possibleMatch: Boolean,
+    val size: Long?,
 )
 
 internal data class ScanCounts(
@@ -78,7 +79,7 @@ internal suspend fun discover(
                     }
                     seen.add(id)
                     if (directory) pending.add(id to "$path$name/")
-                    else books.add(FolderBook(id, name, path, format, size != null && (name to size) in known))
+                    else books.add(FolderBook(id, name, path, format, size != null && (name to size) in known, size?.takeIf { it >= 0 }))
                 }
                 true
             }

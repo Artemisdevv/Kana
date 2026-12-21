@@ -7,6 +7,8 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.artemis.ebookreader.app.EBookReaderApplication
 import com.artemis.ebookreader.app.MainActivity
 import com.artemis.ebookreader.feature.settings.UpdateStatus
@@ -59,23 +61,29 @@ class ShellNavigationTest {
         }
         try {
             clickTab("Library")
-            click("Import book")
+            click("Add books")
             awaitNode { it.hasLabel("Add books") }
             awaitNode { it.hasLabel("Import files") }
-            awaitNode { it.hasLabel("Select one or more book files.") }
-            awaitNode { it.hasLabel("Discover books in a folder and its subfolders.") }
+            awaitNode { it.hasLabel("Select one or more book files") }
+            awaitNode { it.hasLabel("Discover books in a folder and its subfolders") }
             automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
-            click("Import book")
+            click("Add books")
             click("Scan folder")
             awaitNode { it.hasLabel("Choose folder") }
-            click("Cancel")
+            instrumentation.runOnMainSync { activity.recreate() }
+            automation.waitForIdle(500, 5000)
+            awaitNode { it.hasLabel("Choose folder") }
+            click("Go back")
             clickTab("Settings")
             clickSettingsRow("Scan for books", "Data & storage", "Preferences")
             awaitNode { it.hasLabel("Choose folder") }
-            click("Cancel")
+            click("Go back")
             awaitNode { it.hasLabel("Backup & restore") }
         } finally {
-            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.runOnMainSync {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().forEach { it.finish() }
+            }
         }
     }
 

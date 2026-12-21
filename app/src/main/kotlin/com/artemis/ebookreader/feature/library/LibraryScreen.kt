@@ -96,6 +96,8 @@ internal fun LibraryScreen(
     val selection by library.selection.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
+    // Reserve space at the end without changing the visible viewport used by cover transitions.
+    val contentBottom = bottomPadding + if (selection == null && searchQuery == null) 80.dp else 0.dp
     val excludedBottom = with(LocalDensity.current) { bottomPadding.roundToPx() }
     val rowCoverHeight = with(LocalDensity.current) { BookRowCoverHeight.roundToPx() }
     var lastMode by rememberSaveable { mutableStateOf(layout.mode) }
@@ -158,7 +160,7 @@ internal fun LibraryScreen(
                                     columns = if (wide) GridCells.Adaptive(124.dp) else GridCells.Fixed(layout.columns),
                                     modifier = Modifier.widthIn(max = if (wide) 1280.dp else Dp.Unspecified),
                                     state = gridState,
-                                    contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 12.dp, bottom = bottomPadding + 8.dp),
+                                    contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 12.dp, bottom = contentBottom + 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else spacing),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
@@ -230,7 +232,7 @@ internal fun LibraryScreen(
                                 LazyColumn(
                                     modifier = Modifier.widthIn(max = if (wide) 760.dp else Dp.Unspecified),
                                     state = listState,
-                                    contentPadding = PaddingValues(bottom = bottomPadding),
+                                    contentPadding = PaddingValues(bottom = contentBottom),
                                 ) {
                                     items(filteredBooks, key = { it.shelf.book.bookId }) { item ->
                                         val book = item.shelf

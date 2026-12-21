@@ -822,12 +822,18 @@ internal class LibraryRepository(
 
     suspend fun sourceHints() = dao.sourceHints().mapTo(hashSetOf()) { it.filename to it.bytes }
 
-    suspend fun importFolder(tree: Uri, books: Sequence<FolderBook>, progress: (ImportSummary) -> Unit) =
+    suspend fun importFolder(
+        tree: Uri, books: Sequence<FolderBook>,
+        onOperation: (filename: String, converting: Boolean) -> Unit,
+        progress: (ImportSummary) -> Unit,
+    ) =
         importBatch(books.asIterable(), progress) { book ->
+            onOperation(book.name, false)
             val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, book.id)
             var committed: ImportResult? = null
             try {
-                importDocument(book.name, pdfHint = false, requirePdf = false, onConverted = { committed = it }) {
+                importDocument(book.name, pdfHint = false, requirePdf = false, onConverted = { committed = it },
+                    onConversion = { onOperation(book.name, it) }) {
                     context.contentResolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable)
                 }.result
             } catch (cancelled: CancellationException) {
@@ -869,7 +875,8 @@ internal class LibraryRepository(
 
     private suspend fun importDocument(
         sourceName: String?, pdfHint: Boolean, requirePdf: Boolean, matching: Book? = null,
-        expectedPdf: String? = null, onConverted: (ImportResult) -> Unit = {}, source: () -> InputStream,
+        expectedPdf: String? = null, onConverted: (ImportResult) -> Unit = {},
+        onConversion: (Boolean) -> Unit = {}, source: () -> InputStream,
     ): ImportedBookResult =
         withContext(Dispatchers.IO) {
             recover()
@@ -895,7 +902,7 @@ internal class LibraryRepository(
                     val check = { coroutineContext.ensureActive() }
                     val converter = BookFormats.identify(context, temporary, check)
                     if (converter != null) return@withContext owned(copied.sha256) {
-                        importConverted(temporary, copied, sourceName, converter, check, onConverted)
+                        importConverted(temporary, copied, sourceName, converter, check, onConverted, onConversion)
                     }
                 }
                 owned(copied.sha256) {
@@ -1004,7 +1011,7 @@ internal class LibraryRepository(
 
     private suspend fun importConverted(
         source: File, copied: CopiedBook, name: String?, converter: BookConverter, check: () -> Unit,
-        onConverted: (ImportResult) -> Unit,
+        onConverted: (ImportResult) -> Unit, onConversion: (Boolean) -> Unit,
     ): ImportedBookResult {
         val prior = dao.convertedFile(copied.sha256)
         val existing = prior?.let { dao.bookByDigest(it.sha256) ?: throw BookFailure(BookProblem.Missing) }
@@ -1031,7 +1038,11 @@ internal class LibraryRepository(
             File.createTempFile("normalized-", ".part", staging).also { activeImports.add(it) }
         }
         try {
-            conversionGate.withLock { converter.convert(output, copied.sha256, check) }
+            conversionGate.withLock {
+                onConversion(true)
+                converter.convert(output, copied.sha256, check)
+                onConversion(false)
+            }
             java.io.FileOutputStream(output, true).use { it.fd.sync() }
             val reading = output.inputStream().use { copyAndHash(it, checkCancellation = check) }
             return engine.open(output, "book.epub").use { publication ->

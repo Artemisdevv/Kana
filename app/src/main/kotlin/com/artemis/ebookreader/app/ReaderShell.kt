@@ -36,6 +36,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -325,10 +326,6 @@ internal fun ReaderShell(
                     }
                     if (importing) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
-                    } else {
-                        IconButton(onClick = { addingBooks = true }) {
-                            Icon(painterResource(R.drawable.ic_add), stringResource(R.string.import_book))
-                        }
                     }
                 }
                 if (destination == PrimaryDestination.History) {
@@ -364,6 +361,16 @@ internal fun ReaderShell(
                 Modifier
             },
             snackbarHost = { SnackbarHost(snackbar) },
+            floatingActionButton = {
+                if (selectedDestination == PrimaryDestination.Library && detailsBookId == null &&
+                    librarySearch == null && !importing && library.selection.collectAsStateWithLifecycle().value == null &&
+                    library.bulkProgress.collectAsStateWithLifecycle().value == null
+                ) {
+                    FloatingActionButton(onClick = { addingBooks = true }) {
+                        Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_books_title))
+                    }
+                }
+            },
             bottomBar = {
                 if (!wide) PrimaryNavigationBar(selectedDestination, selectDestination)
             },

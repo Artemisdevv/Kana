@@ -1,25 +1,56 @@
 <resources>
     <string name="add_books_title">Add books</string>
-    <string name="add_books_files_summary">Select one or more book files.</string>
-    <string name="add_books_scan_summary">Discover books in a folder and its subfolders.</string>
+    <string name="add_books_files_summary">Select one or more book files</string>
+    <string name="add_books_scan_summary">Discover books in a folder and its subfolders</string>
     <string name="folder_title">Scan for books</string>
     <string name="folder_scan">Scan folder</string>
     <string name="folder_files">Import files</string>
     <string name="folder_summary">Discover and import books from a folder.</string>
     <string name="folder_choose">Choose folder</string>
+    <string name="folder_change">Change folder</string>
     <string name="folder_recent">Scan again</string>
+    <string name="folder_intro">Choose a folder to search it and its subfolders. You can review the books before importing.</string>
+    <string name="folder_formats">EPUB, PDF, FB2, FB2.ZIP, MOBI and AZW3</string>
     <string name="folder_error">Cannot read this folder. Check storage and select the folder again to renew access.</string>
-    <string name="folder_counts">%1$d books · %2$d folders · %3$d skipped · %4$d inaccessible</string>
+    <string name="folder_empty">No supported books found</string>
+    <string name="folder_internal">Internal storage</string>
+    <string name="folder_select_title">Select books</string>
+    <string name="folder_scanning">Scanning folder…</string>
+    <plurals name="folder_found">
+        <item quantity="one">%d book found</item>
+        <item quantity="other">%d books found</item>
+    </plurals>
+    <plurals name="folder_directories">
+        <item quantity="one">%d folder</item>
+        <item quantity="other">%d folders</item>
+    </plurals>
+    <string name="folder_skipped">%d skipped</string>
+    <string name="folder_inaccessible">%d inaccessible</string>
     <string name="folder_limit">Scan limit reached. Choose a smaller subfolder to find more books.</string>
-    <string name="folder_hint">Possible match by name and size. Checked on import.</string>
+    <string name="folder_hint">Possible match · verified on import</string>
     <string name="folder_all">All formats</string>
+    <string name="folder_selected">%d selected</string>
     <string name="folder_select">Select all</string>
     <string name="folder_clear">Deselect all</string>
-    <string name="folder_import">Import selected (%1$d)</string>
-    <string name="folder_importing">Importing %1$d of %2$d</string>
+    <string name="folder_select_type">Select all %s</string>
+    <string name="folder_clear_type">Deselect all %s</string>
+    <plurals name="folder_import">
+        <item quantity="one">Import %d book</item>
+        <item quantity="other">Import %d books</item>
+    </plurals>
+    <string name="folder_importing">Importing books</string>
+    <string name="folder_converting">Converting book</string>
+    <string name="folder_progress">%1$d of %2$d completed</string>
+    <string name="folder_cancel_info">If you cancel, books already imported will stay in your library.</string>
     <string name="folder_stopping">Cancelling…</string>
-    <string name="folder_complete">Import complete</string>
+    <string name="folder_complete">Ready to read</string>
+    <string name="folder_partial">Some books failed to import</string>
+    <string name="folder_failed">Import failed</string>
     <string name="folder_stopped">Import cancelled</string>
-    <string name="folder_report">Imported: %1$d\nAlready present: %2$d\nRepaired or relinked: %3$d\nFailed: %4$d\nCancelled or skipped: %5$d</string>
+    <string name="folder_added">Imported</string>
+    <string name="folder_existing">Already in library</string>
+    <string name="folder_repaired">Repaired or relinked</string>
+    <string name="folder_failures">Failed</string>
+    <string name="folder_unprocessed">Cancelled or skipped</string>
     <string name="folder_done">Done</string>
 </resources>

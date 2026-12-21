@@ -34,7 +34,9 @@ internal sealed interface FolderStep {
     data object Unavailable : FolderStep
     data class Scanning(val counts: ScanCounts) : FolderStep
     class Review(val counts: ScanCounts, val selection: FolderSelection) : FolderStep
-    data class Importing(val total: Int, val summary: ImportSummary) : FolderStep
+    data class Importing(
+        val total: Int, val summary: ImportSummary, val filename: String? = null, val converting: Boolean = false,
+    ) : FolderStep
     data class Finished(val result: FolderResult.Completed) : FolderStep
 }
 
@@ -94,10 +96,9 @@ internal class FolderSession(private val scope: CoroutineScope, private val repo
         val chosen = review.selection.chosen()
         job = scope.launch {
             try {
-                repository.importFolder(tree, chosen) {
-                    summary = it
-                    step.value = FolderStep.Importing(total, it)
-                }
+                repository.importFolder(tree, chosen, onOperation = { filename, converting ->
+                    step.value = FolderStep.Importing(total, summary, filename, converting)
+                }) { summary = it }
             } finally {
                 val result = FolderResult.Completed(summary, review.counts.found - summary.processed, !isActive)
                 step.value = FolderStep.Finished(result)

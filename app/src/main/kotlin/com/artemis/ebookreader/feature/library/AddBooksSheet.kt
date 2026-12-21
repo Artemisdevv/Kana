@@ -1,7 +1,10 @@
 package com.artemis.ebookreader.feature.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -47,21 +50,30 @@ internal fun AddBooksSheet(onDismiss: () -> Unit, onFiles: () -> Unit, onScan: (
                 style = MaterialTheme.typography.titleLarge,
             )
             val colors = ListItemDefaults.colors(containerColor = Color.Transparent,
-                leadingIconColor = MaterialTheme.colorScheme.primary)
+                leadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer)
             ListItem(
                 modifier = Modifier.clickable { choose(onFiles) },
                 headlineContent = { Text(stringResource(R.string.folder_files)) },
                 supportingContent = { Text(stringResource(R.string.add_books_files_summary)) },
-                leadingContent = { Icon(painterResource(R.drawable.ic_settings_document), null) },
+                leadingContent = { AddIcon(R.drawable.ic_file_add) },
                 colors = colors,
             )
             ListItem(
                 modifier = Modifier.clickable { choose(onScan) },
                 headlineContent = { Text(stringResource(R.string.folder_scan)) },
                 supportingContent = { Text(stringResource(R.string.add_books_scan_summary)) },
-                leadingContent = { Icon(painterResource(R.drawable.ic_scan_folder), null) },
+                leadingContent = { AddIcon(R.drawable.ic_scan_folder) },
                 colors = colors,
             )
+        }
+    }
+}
+
+@Composable
+private fun AddIcon(icon: Int) {
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), null, Modifier.size(24.dp))
         }
     }
 }
