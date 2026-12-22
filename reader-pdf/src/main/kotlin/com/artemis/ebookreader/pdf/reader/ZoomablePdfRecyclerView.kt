@@ -325,7 +325,7 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         if (clampedX != translateX) moved = true
         translateX = clampedX
 
-        val yMoved = if (scale > 1f && !isPaginatedMode) panByZoomed(dy) else panByNormal(dy)
+        val yMoved = if (scale > 1f && !isPaginatedMode && !singleContinuousPage) panByZoomed(dy) else panByNormal(dy)
         moved = moved || yMoved
 
         onZoomChanged?.invoke(zoomScale)
@@ -334,7 +334,7 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         return moved
     }
 
-    /** Scale <= 1 (or paginated): existing canvas-only panning with overflow correction. */
+    /** Pan within the page, passing overflow to the list only for scrolling documents. */
     private fun panByNormal(dy: Float): Boolean {
         val scale = zoomScale
         val nextY = translateY + dy
@@ -347,7 +347,7 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         val clampedY = nextY.coerceIn(minY, maxY)
         val moved = clampedY != translateY
         translateY = clampedY
-        if (!isPaginatedMode && overflowY != 0f) scrollBy(0, (-overflowY / zoomScale).roundToInt())
+        if (!isPaginatedMode && !singleContinuousPage && overflowY != 0f) scrollBy(0, (-overflowY / zoomScale).roundToInt())
         return moved
     }
 
@@ -450,15 +450,25 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         center to center
     } else width * (1f - scale) to 0f
 
+    // A short row stays attached even when zoomed. Tall rows keep normal list scrolling
+    // at fit width and above, and can become short when pinched below fit width.
+    private val singleContinuousPage: Boolean
+        get() {
+            if (isPaginatedMode || adapter?.itemCount != 1) return false
+            val row = getChildAt(0) ?: return false
+            return row.height <= height || zoomScale < 1f
+        }
+
     /** Keep the active page or virtual continuous document extent inside the viewport. */
     private fun verticalBounds(scale: Float): Pair<Float, Float> {
         if (isPaginatedMode && paginatedPageHeight > 0f) {
-            val scaledHeight = paginatedPageHeight * scale
-            if (scaledHeight <= height) {
-                val centered = height / 2f - (paginatedPageTop + paginatedPageHeight / 2f) * scale
-                return centered to centered
+            return pageTranslationBounds(paginatedPageTop, paginatedPageHeight, scale, height)
+        }
+        if (singleContinuousPage) {
+            // The row already includes list scroll in its top. Exclude padding and the trailing gap.
+            getChildAt(0)?.let { row ->
+                return pageTranslationBounds(row.top.toFloat(), row.height.toFloat(), scale, height)
             }
-            return (height - (paginatedPageTop + paginatedPageHeight) * scale) to (-paginatedPageTop * scale)
         }
         val contentHeight = maxOf(documentContentHeight, height.toFloat())
         return if (contentHeight * scale <= height) 0f to 0f else (height - contentHeight * scale) to 0f
@@ -466,7 +476,7 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
 
     /** Vertical [translateY] bounds when the RecyclerView is scrolled to [sy] document units. */
     private fun verticalBounds(scale: Float, sy: Float): Pair<Float, Float> {
-        if (isPaginatedMode && paginatedPageHeight > 0f) {
+        if (singleContinuousPage || (isPaginatedMode && paginatedPageHeight > 0f)) {
             return verticalBounds(scale)
         }
         val contentHeight = maxOf(documentContentHeight, height.toFloat())
@@ -523,6 +533,12 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         beforeViewportLayout?.invoke(right - left, bottom - top)
         super.onLayout(changed, left, top, right, bottom)
+        if (singleContinuousPage) clampTranslation()
+    }
+
+    override fun onScrolled(dx: Int, dy: Int) {
+        super.onScrolled(dx, dy)
+        if (dy != 0 && singleContinuousPage) clampTranslation()
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -628,4 +644,12 @@ internal class ZoomablePdfRecyclerView(context: Context) : RecyclerView(context)
         const val DOUBLE_TAP_ZOOM = 1.8f
         const val SETTLE_DELAY_MS = 180L
     }
+}
+
+internal fun pageTranslationBounds(top: Float, pageHeight: Float, scale: Float, viewportHeight: Int): Pair<Float, Float> {
+    if (pageHeight * scale <= viewportHeight) {
+        val centered = viewportHeight / 2f - (top + pageHeight / 2f) * scale
+        return centered to centered
+    }
+    return (viewportHeight - (top + pageHeight) * scale) to (-top * scale)
 }
