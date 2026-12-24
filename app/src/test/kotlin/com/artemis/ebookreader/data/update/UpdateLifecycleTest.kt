@@ -2,6 +2,7 @@ package com.artemis.ebookreader.data.update
 
 import com.artemis.ebookreader.app.AlertKind
 import com.artemis.ebookreader.app.alert
+import com.artemis.ebookreader.app.keepOffer
 import com.artemis.ebookreader.feature.settings.InstallNotice
 import com.artemis.ebookreader.feature.settings.UpdateStatus
 import com.artemis.ebookreader.feature.settings.releaseNotes
@@ -46,6 +47,15 @@ class UpdateLifecycleTest {
         assertEquals(AlertKind.Offer, offer.alert(true, 0)?.kind)
         assertNull(offer.alert(true, testRelease.code))
         assertNull(offer.alert(false, 0))
+    }
+
+    @Test fun repeatedDiscoveryCannotLeaveAnOlderInstallerPosted() {
+        val current = UpdateStatus.Available(testRelease)
+        assertTrue(current.keepOffer(testRelease.code))
+        assertFalse(current.keepOffer(testRelease.code - 1))
+        assertFalse(current.keepOffer(0)) // ready/failure notifications have no offer code
+        assertFalse(UpdateStatus.Idle.keepOffer(0))
+        assertFalse(UpdateStatus.Ready(testRelease).keepOffer(testRelease.code))
     }
 
     @Test fun progressHandlesUnknownLengthAndCancellation() {

@@ -502,11 +502,12 @@ private fun OpenSourceLicenses() {
         }
     }
     selectedLicense?.let { license ->
-        val licenseText = remember(context, license.location) {
+        val unavailable = stringResource(R.string.settings_license_read_failed)
+        val licenseText = remember(context, license.location, unavailable) {
             try {
                 context.assets.open(license.location).bufferedReader().use { it.readText() }
             } catch (_: IOException) {
-                context.getString(R.string.settings_license_read_failed)
+                unavailable
             }
         }
         AlertDialog(

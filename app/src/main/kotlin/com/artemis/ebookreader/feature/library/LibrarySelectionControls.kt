@@ -34,8 +34,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,8 +45,8 @@ internal fun LibrarySelectionToolbar(
     onExport: () -> Unit,
 ) {
     var confirmDelete by rememberSaveable(selection.session) { mutableStateOf(false) }
-    val busy by remember(library) { library.bulkProgress.map { it != null }.distinctUntilChanged() }
-        .collectAsStateWithLifecycle(initialValue = library.bulkProgress.value != null)
+    val progress = library.bulkProgress.collectAsStateWithLifecycle()
+    val busy by remember(progress) { androidx.compose.runtime.derivedStateOf { progress.value != null } }
     val count = selection.ids.size
     val allSelected = selectableIds.isNotEmpty() && count == selectableIds.size
     TopAppBar(

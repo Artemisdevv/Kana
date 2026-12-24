@@ -454,13 +454,9 @@ class PdfReaderActivity : ComponentActivity() {
         if (searchOverlayActive) {
             DisposableEffect(window) {
                 val previousMode = window.attributes.softInputMode
-                window.attributes = window.attributes.apply {
-                    softInputMode = (previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
-                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-                }
-                onDispose {
-                    window.attributes = window.attributes.apply { softInputMode = previousMode }
-                }
+                window.setSoftInputMode((previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+                onDispose { window.setSoftInputMode(previousMode) }
             }
         }
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

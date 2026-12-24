@@ -140,8 +140,8 @@ internal fun FullScreenUpdate(
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Spacer(Modifier.height(8.dp))
-            AnimatedContent(targetState = state::class, label = "Updater status") {
-                if (state is UpdateStatus.Failed) {
+            AnimatedContent(targetState = state::class, label = "Updater status") { target ->
+                if (target == UpdateStatus.Failed::class) {
                     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.size(96.dp)) {
                         Icon(painterResource(R.drawable.ic_settings_issue), contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(24.dp))
                     }

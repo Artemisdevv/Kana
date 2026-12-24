@@ -41,6 +41,14 @@ internal fun UpdateStatus.alert(announce: Boolean, lastOffer: Long): UpdateAlert
     else -> null
 }
 
+// A deduplicated offer can stay posted, but a cached installer for an older
+// version must not override the result of discovery.
+internal fun UpdateStatus.keepOffer(postedCode: Long): Boolean = postedCode > 0 && when (this) {
+    UpdateStatus.Idle -> true
+    is UpdateStatus.Available -> release.code == postedCode
+    else -> false
+}
+
 internal class UpdateTap(val code: Long, val install: Boolean)
 
 // Only immutable pending intents can reach this private activity. The exported
@@ -86,7 +94,14 @@ internal class UpdateNotifications(private val app: EBookReaderApplication) {
 
     fun observe() {
         app.scope.launch {
-            app.updates.status.collect { refresh() }
+            app.updates.status.collect { state ->
+                // Recovery can briefly expose an older verified APK before discovery finishes.
+                if (state is UpdateStatus.Ready) {
+                    app.updates.awaitAutomaticCheckSettled()
+                    if (state != app.updates.status.value) return@collect
+                }
+                refresh()
+            }
         }
     }
 
@@ -125,11 +140,12 @@ internal class UpdateNotifications(private val app: EBookReaderApplication) {
         if (alert == null) {
             // Only a deduplicated offer may survive a cold start. A previously
             // verified file must pass recovery again before we advertise it.
-            if (state == UpdateStatus.Idle) {
-                if (manager.activeNotifications.any { it.id == noticeId && !it.notification.extras.getBoolean("offer") }) {
+            if (state is UpdateStatus.Available || state == UpdateStatus.Idle) {
+                val posted = manager.activeNotifications.firstOrNull { it.id == noticeId }
+                if (posted != null && !state.keepOffer(posted.notification.extras.getLong("offerCode"))) {
                     manager.cancel(noticeId)
                 }
-            } else if (state !is UpdateStatus.Available) manager.cancel(noticeId)
+            } else manager.cancel(noticeId)
             return
         }
         val version = alert.release.version
@@ -137,7 +153,7 @@ internal class UpdateNotifications(private val app: EBookReaderApplication) {
         val view = open(alert.release, install)
         val builder = builder(channel, view)
         when (alert.kind) {
-            AlertKind.Offer -> builder.addExtras(Bundle().apply { putBoolean("offer", true) })
+            AlertKind.Offer -> builder.addExtras(Bundle().apply { putLong("offerCode", alert.release.code) })
                 .setContentTitle("Kana $version is available")
                 .setContentText("A new version of Kana is ready to download.").addAction(0, "View update", view)
             AlertKind.Ready -> builder.setContentTitle("Kana $version is ready to install")
