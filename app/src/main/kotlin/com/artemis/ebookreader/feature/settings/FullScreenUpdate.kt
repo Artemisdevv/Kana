@@ -144,7 +144,7 @@ internal fun FullScreenUpdate(
                         Icon(painterResource(R.drawable.ic_settings_issue), contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(24.dp))
                     }
                 } else {
-                    UpdateLauncherIcon()
+                    KanaLauncherIcon()
                 }
             }
             Text(stringResource(title), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
@@ -205,7 +205,7 @@ internal fun FullScreenUpdate(
 }
 
 @Composable
-private fun UpdateLauncherIcon() {
+internal fun KanaLauncherIcon() {
     val context = LocalContext.current
     val size = 96.dp
     val pixels = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)

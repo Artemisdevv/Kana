@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FolderScan(session: FolderSession, onResult: (FolderResult) -> Unit) {
+internal fun FolderScan(session: FolderSession, pickImmediately: Boolean = false, onResult: (FolderResult) -> Unit) {
     val step by session.step.collectAsStateWithLifecycle()
     val stopping by session.stopping.collectAsStateWithLifecycle()
     val context = LocalContext.current.applicationContext
@@ -59,11 +59,24 @@ internal fun FolderScan(session: FolderSession, onResult: (FolderResult) -> Unit
     val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
         picking = false
         if (uri != null) session.scan(context, uri)
+        else if (pickImmediately && step == FolderStep.Choose) close()
     }
     fun choose() {
         if (!picking) {
             picking = true
-            picker.launch(session.tree.takeUnless { it == Uri.EMPTY })
+            try {
+                picker.launch(session.tree.takeUnless { it == Uri.EMPTY })
+            } catch (_: android.content.ActivityNotFoundException) {
+                picking = false
+                session.step.value = FolderStep.Unavailable
+            }
+        }
+    }
+    var launched by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (pickImmediately && !launched && step == FolderStep.Choose) {
+            launched = true
+            choose()
         }
     }
     val busy = step is FolderStep.Importing || step is FolderStep.Scanning

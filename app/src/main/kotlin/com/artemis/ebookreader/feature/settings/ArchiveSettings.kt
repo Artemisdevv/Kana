@@ -69,7 +69,12 @@ private fun NotificationAccess() {
 }
 
 @Composable
-internal fun ArchiveSettings(page: SettingsPage, navigate: (SettingsPage) -> Unit, onBackground: () -> Unit) {
+internal fun ArchiveSettings(
+    page: SettingsPage,
+    navigate: (SettingsPage) -> Unit,
+    onBackground: () -> Unit,
+    restoreOnly: Boolean = false,
+) {
     val app = LocalContext.current.applicationContext as EBookReaderApplication
     val controller = app.archives
     val panel by controller.panel.collectAsStateWithLifecycle()
@@ -85,7 +90,7 @@ internal fun ArchiveSettings(page: SettingsPage, navigate: (SettingsPage) -> Uni
                     result.data?.data.takeIf { result.resultCode == Activity.RESULT_OK })
 
             }
-            SettingsGroup(R.string.backup_group) {
+            if (!restoreOnly) SettingsGroup(R.string.backup_group) {
                 Item("Full backup", "Books, reading data and settings") { navigate(SettingsPage.FullBackup) }
                 SettingsDivider()
                 Item("Reading data backup", "Everything except book files") { navigate(SettingsPage.DataBackup) }
@@ -101,7 +106,7 @@ internal fun ArchiveSettings(page: SettingsPage, navigate: (SettingsPage) -> Uni
                     }
                 }
             }
-            DetachedPdfs(app)
+            if (!restoreOnly) DetachedPdfs(app)
             SettingsGroup(R.string.backup_info) {
                 Item("Last successful backup", if (last == 0L) "Never" else stamp(last))
                 Item("Local and offline", "Kana saves to the destination you choose. Your storage provider may sync files.")

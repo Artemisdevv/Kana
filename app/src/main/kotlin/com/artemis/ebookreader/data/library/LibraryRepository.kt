@@ -311,7 +311,7 @@ internal class LibraryRepository(
 
     internal val mutations get() = restoreStore.journal.mutations
 
-    fun restoreOperation() = RestoreOperation(restoreStore)
+    fun restoreOperation(onApplied: () -> Unit = {}) = RestoreOperation(restoreStore, onApplied = onApplied)
 
     private val pins by lazy { File(if (root == context.filesDir) context.noBackupFilesDir else root, "backup-pins") }
 

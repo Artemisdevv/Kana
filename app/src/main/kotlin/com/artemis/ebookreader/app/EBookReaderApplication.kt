@@ -115,10 +115,13 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
         scope.launch {
             try {
                 archives.startup()
+                // Finish local initialization before setup can start a restore or import.
+                // Keep the potentially expensive audit off the ordinary launch path.
+                val settingUp = archives.onboarding.step.value != SetupStep.Done
+                if (settingUp) library.recover()
                 ready.value = true
                 scope.launch { updates.startAutomaticCheck() }
-                // The ordinary library audit can hash every conversion. Keep it off the startup path.
-                try {
+                if (!settingUp) try {
                     library.recover()
                 } catch (cancelled: CancellationException) {
                     throw cancelled

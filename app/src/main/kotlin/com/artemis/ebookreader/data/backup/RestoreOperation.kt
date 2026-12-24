@@ -64,7 +64,11 @@ internal interface RestoreStore {
     suspend fun preferences(changes: PreferenceChanges)
 }
 
-internal class RestoreOperation(private val store: RestoreStore, private val limits: ReadLimits = ReadLimits()) {
+internal class RestoreOperation(
+    private val store: RestoreStore,
+    private val limits: ReadLimits = ReadLimits(),
+    private val onApplied: () -> Unit = {},
+) {
     private val journal get() = store.journal
     private val cancelled = AtomicBoolean()
     fun cancel() = cancelled.set(true)
@@ -237,6 +241,7 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
     private suspend fun applyPreferences(backup: VerifiedBackup, options: RestoreOptions) {
         report(status.copy(stage = RestoreStage.PREFERENCES, cancellable = false))
         store.preferences(backup.preferences(options))
+        onApplied()
         report(status.copy(stage = RestoreStage.CLEANUP))
     }
 

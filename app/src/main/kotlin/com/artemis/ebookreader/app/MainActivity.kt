@@ -97,6 +97,11 @@ class MainActivity : ComponentActivity() {
                     }
                     return@EBookReaderTheme
                 }
+                val setup by app.archives.onboarding.step.collectAsStateWithLifecycle()
+                if (setup != SetupStep.Done) {
+                    Onboarding(app, library.folders, setup)
+                    return@EBookReaderTheme
+                }
                 UpdatePresentation(
                     app.updates, activityState == Lifecycle.State.RESUMED && !readerActive,
                     ::requestUpdateInstall, ::openInstallPermission,

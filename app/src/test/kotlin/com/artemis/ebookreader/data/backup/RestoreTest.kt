@@ -120,6 +120,26 @@ class RestoreTest {
         }
     }
 
+    @Test fun onboardingRestoreMarkerRequiresAppliedData() = runBlocking {
+        val file = archive()
+        for (options in listOf(full, RestoreOptions(setOf(Category.PROGRESS)))) {
+            val store = Store()
+            var applied = 0
+            val operation = RestoreOperation(store, onApplied = { applied++ })
+            operation.inspect(file.source(), options.categories)
+            assertEquals(0, applied)
+            assertTrue(operation.restore(file.source(), options) is RestoreResult.Success)
+            assertEquals(1, applied)
+        }
+        val store = Store().apply { fault = "preferences" }
+        var applied = 0
+        val operation = RestoreOperation(store, onApplied = { applied++ })
+        assertTrue(operation.restore(file.source(), full) is RestoreResult.Failure)
+        assertEquals(0, applied)
+        assertEquals(Recovery.COMPLETED, operation.recover())
+        assertEquals(1, applied)
+    }
+
     @Test fun queuedAndFreshMutationsStayClosedUntilRecoveryCompletes() = runBlocking {
         val file = archive()
         for (point in listOf("published", "sqlite", "committed", "applied", "preferences")) {

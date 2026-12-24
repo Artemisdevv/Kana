@@ -40,6 +40,7 @@ internal class Archives(private val app: EBookReaderApplication) {
     val panel = MutableStateFlow<Panel>(Panel.Home)
     val last = MutableStateFlow(0L)
     private val prefs by lazy { app.getSharedPreferences("archive_operations", 0) }
+    val onboarding by lazy { OnboardingState(prefs) }
     private var source: Uri? = null
     var token = 0
         private set
@@ -48,7 +49,12 @@ internal class Archives(private val app: EBookReaderApplication) {
     private val running get() = panel.value as? Panel.Running
 
     suspend fun startup() = withContext(Dispatchers.IO) {
-        val recovered = app.library.restoreOperation().recover()
+        onboarding.initialize(app)
+        val recovered = app.library.restoreOperation(onboarding::recordApplied).recover()
+        if (onboarding.recover(recovered)) {
+            open.value = false
+            return@withContext
+        }
         last.value = prefs.getLong("last", 0)
         val pending = prefs.getString("active", null)
         val result = startupOutcome(recovered, pending)
@@ -211,7 +217,7 @@ internal class Archives(private val app: EBookReaderApplication) {
 
     private suspend fun read(r: Request): Panel {
         val input = BackupDocument(app.contentResolver, r.uri)
-        val op = app.library.restoreOperation()
+        val op = app.library.restoreOperation(onboarding::recordApplied)
         attach(op::cancel)
         val old = r.preview
         val options = old?.selection?.options(old.info)
@@ -230,7 +236,12 @@ internal class Archives(private val app: EBookReaderApplication) {
         require(options != null && options == old.reviewed)
         return when (val result = op.restore(input, options, progress)) {
             RestoreResult.Cancelled -> Panel.Result("Restore cancelled", "Your data is unchanged.")
-            is RestoreResult.Success -> restored(result)
+            is RestoreResult.Success -> if (onboarding.step.value == SetupStep.Done) restored(result) else {
+                source = null
+                open.value = false
+                onboarding.finish()
+                Panel.Home
+            }
             is RestoreResult.Failure -> when (result.recovery) {
                 Recovery.REQUIRED -> {
                     app.ready.value = false
