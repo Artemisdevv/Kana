@@ -61,6 +61,8 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
     private val startedReaders = mutableSetOf<ReaderActivity>()
     private val mutableReaderActive = MutableStateFlow(false)
     val readerActive = mutableReaderActive.asStateFlow()
+    val installedReleases by lazy { com.artemis.ebookreader.data.update.InstalledReleases(this) }
+    val updateAlerts by lazy { UpdateNotifications(this) }
     val updates by lazy {
         val packages = AndroidUpdatePackageInfo(this)
         val http = GithubUpdateHttp()
@@ -119,6 +121,8 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
                 // Keep the potentially expensive audit off the ordinary launch path.
                 val settingUp = archives.onboarding.step.value != SetupStep.Done
                 if (settingUp) library.recover()
+                installedReleases.startup(settingUp)
+                updateAlerts.observe()
                 ready.value = true
                 scope.launch { updates.startAutomaticCheck() }
                 if (!settingUp) try {

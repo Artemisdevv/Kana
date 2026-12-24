@@ -76,6 +76,28 @@ internal class UpdateController(
 
     fun manualCheck() = check(manual = true)
 
+    var announceOffer = false
+        private set
+
+    // A cold notification tap can arrive before local APK recovery. Installation
+    // must also wait for any check using the controller's single operation slot.
+    suspend fun openNotification(code: Long, install: Boolean): Boolean {
+        if (checking) {
+            if (!install) manualCheck() else mutableVisible.value = true
+            operation?.join()
+            // The user may have closed the updater during startup verification.
+            if (!mutableVisible.value) return false
+            if (install && status.value == UpdateStatus.Idle) mutableVisible.value = false
+        }
+        val current = status.value
+        if (current == UpdateStatus.Idle && !install) {
+            manualCheck()
+            return false
+        }
+        if (current != UpdateStatus.Idle) mutableVisible.value = true
+        return install && current is UpdateStatus.Ready && current.release.code == code
+    }
+
     fun setAutomatic(enabled: Boolean) {
         if (!enabled) allowAutomaticPrompt = false
         settingsWrite?.cancel()
@@ -191,6 +213,7 @@ internal class UpdateController(
                     failureProblem = UpdateProblem.Storage
                     val shouldPrompt = allowAutomaticPrompt &&
                         shouldPromptForRelease(newer.code, preferences.dismissedReleaseCode.first())
+                    announceOffer = manualRequested || (shouldPrompt && allowAutomaticPrompt)
                     mutableStatus.value = UpdateStatus.Available(newer)
                     if (shouldPrompt && allowAutomaticPrompt) mutableVisible.value = true
                 } else if (manualRequested) {
@@ -219,6 +242,7 @@ internal class UpdateController(
         val current = status.value
         if (current != UpdateStatus.Available(release) && (current as? UpdateStatus.Failed)?.release != release) return
         launchOperation {
+            announceOffer = false
             mutableStatus.value = UpdateStatus.Downloading(release)
             try {
                 files.download(release) { bytes ->

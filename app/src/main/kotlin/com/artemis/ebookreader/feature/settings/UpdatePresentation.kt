@@ -1,5 +1,13 @@
 package com.artemis.ebookreader.feature.settings
 
+import android.Manifest
+import android.os.Build
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.artemis.ebookreader.app.EBookReaderApplication
+import com.artemis.ebookreader.data.update.KanaRelease
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.updateTransition
@@ -33,6 +41,21 @@ internal fun UpdatePresentation(
     openPermission: () -> Unit,
     content: @Composable (onShowUpdate: () -> Unit) -> Unit,
 ) {
+    // The full-screen content leaves composition while Android owns the permission dialog.
+    val context = LocalContext.current
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) (context.applicationContext as EBookReaderApplication).updateAlerts.refresh()
+    }
+    fun download(release: KanaRelease) {
+        // Start while the activity is visible. Permission never gates the transfer.
+        updates.download(release)
+        if (!asked && Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            asked = true
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val visible by updates.visible.collectAsStateWithLifecycle()
     var fromSettings by rememberSaveable { mutableStateOf(false) }
     val showSettingsUpdate = visible && fromSettings
@@ -78,11 +101,11 @@ internal fun UpdatePresentation(
                     exit = Motion.sharedAxis(!leftToRight, maxOffsetPx).initialContentExit,
                 ) {
                     Box(Modifier.transitionInput(showSettingsUpdate)) {
-                        FullScreenUpdate(updates, install, openPermission, active = showSettingsUpdate)
+                        FullScreenUpdate(updates, install, openPermission, ::download, active = showSettingsUpdate)
                     }
                 }
             } else if (visible) {
-                FullScreenUpdate(updates, install, openPermission)
+                FullScreenUpdate(updates, install, openPermission, ::download)
             }
         }
     }

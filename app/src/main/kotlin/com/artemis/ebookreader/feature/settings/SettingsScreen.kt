@@ -98,6 +98,7 @@ internal enum class SettingsPage(
     Storage(R.string.settings_storage, R.string.settings_storage_summary, R.drawable.ic_settings_storage),
     Updates(R.string.settings_updates_page, R.string.settings_updates_page_summary, R.drawable.ic_settings_updates),
     About(R.string.settings_about, R.string.settings_about_summary, R.drawable.ic_settings_info),
+    WhatsNew(R.string.update_whats_new, R.string.update_installed_label, R.drawable.ic_settings_updates),
     Licenses(R.string.settings_licenses, R.string.settings_licenses_summary, R.drawable.ic_settings_license),
     ReaderAppearance(R.string.appearance, R.string.ebook_appearance_summary, R.drawable.ic_ebook_palette),
     Typography(R.string.ebook_typography, R.string.ebook_typography_summary, R.drawable.ic_ebook_typography),
@@ -107,7 +108,7 @@ internal enum class SettingsPage(
 
     val parent: SettingsPage? get() = when (this) {
         FullBackup, DataBackup -> Backup
-        Licenses -> About
+        WhatsNew, Licenses -> About
         FontFamily -> Typography
         ReaderAppearance, Typography, Spacing, Behavior -> Reading
         else -> null
@@ -161,6 +162,10 @@ internal fun SettingsScreen(
             SettingsPage.Storage -> StorageSettings(importing, onImportBook)
             SettingsPage.Updates -> UpdateSettingsPage(updates, onShowUpdate)
             SettingsPage.About -> ApplicationInfo(updates.installedVersion, onOpenPage)
+            SettingsPage.WhatsNew -> {
+                SettingsBrand(updates.installedVersion)
+                InstalledNotes(updates.installedVersion)
+            }
             SettingsPage.Licenses -> OpenSourceLicenses()
             SettingsPage.Reading, SettingsPage.ReaderAppearance, SettingsPage.Typography,
             SettingsPage.Spacing, SettingsPage.Behavior -> Unit
@@ -426,6 +431,7 @@ private fun ApplicationInfo(version: String, onOpenPage: (SettingsPage) -> Unit)
         externalEntry(R.string.settings_github, R.string.settings_github_summary, R.drawable.ic_settings_code, SettingsLinks.repository),
         externalEntry(R.string.settings_issue, R.string.settings_issue_summary, R.drawable.ic_settings_issue, SettingsLinks.issues),
         externalEntry(R.string.settings_gpl, R.string.settings_copyright, R.drawable.ic_settings_license, SettingsLinks.license),
+        SettingsPage.WhatsNew.entry(onOpenPage),
         SettingsPage.Licenses.entry(onOpenPage),
     ))
 }
