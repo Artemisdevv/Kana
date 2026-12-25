@@ -35,11 +35,19 @@ class ArchiveSettingsDeviceTest {
         for (i in 0 until childCount) getChild(i)?.let { yieldAll(it.tree()) }
     }
 
-    private fun find(label: String): AccessibilityNodeInfo {
+    private fun find(label: String, clickable: Boolean = false): AccessibilityNodeInfo {
         repeat(60) { attempt ->
+            // Expanding a section can change the scroll range without refreshing cached actions.
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
             val nodes = automation.rootInActiveWindow?.tree()?.toList().orEmpty()
-            nodes.firstOrNull { it.isVisibleToUser && (it.text?.toString()?.lines()?.contains(label) == true ||
-                it.contentDescription?.toString() == label) }?.let { return it }
+            for (node in nodes) {
+                if (!node.isVisibleToUser || (node.text?.toString()?.lines()?.contains(label) != true &&
+                        node.contentDescription?.toString() != label)) continue
+                if (!clickable) return node
+                // The page title can still match while the row is transitioning back in.
+                generateSequence(node) { it.parent }.firstOrNull { it.isClickable && it.isVisibleToUser }
+                    ?.let { return it }
+            }
             if (attempt % 6 == 5) {
                 val scrolls = nodes.filter { it.isVisibleToUser && it.isScrollable &&
                     it.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD) }
@@ -53,8 +61,7 @@ class ArchiveSettingsDeviceTest {
         error("No accessible node for $label")
     }
 
-    private fun control(label: String) =
-        generateSequence(find(label)) { it.parent }.first { it.isClickable && it.isVisibleToUser }
+    private fun control(label: String) = find(label, clickable = true)
 
     private fun tap(label: String) {
         val bounds = Rect().also(control(label)::getBoundsInScreen)

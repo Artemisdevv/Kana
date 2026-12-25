@@ -30,8 +30,10 @@ class ShellNavigationTest {
 
     @Before
     fun disableAutomaticUpdaterPromptsDuringNavigationTests() {
-        val updates = (instrumentation.targetContext.applicationContext as EBookReaderApplication).updates
+        val app = instrumentation.targetContext.applicationContext as EBookReaderApplication
+        val updates = app.updates
         runBlocking {
+            withTimeout(15_000) { app.awaitLibrary() }
             automaticChecksBeforeTest = updates.automatic.first()
             instrumentation.runOnMainSync { updates.setAutomatic(false) }
             withTimeout(10_000) { updates.automatic.first { !it } }
@@ -133,6 +135,7 @@ class ShellNavigationTest {
         val readingPreferences = awaitNode { it.isClickable && it.hasLabel(epubPreferences) }
         assertNull(automation.rootInActiveWindow?.find { it.text?.toString() == "Fullscreen Reading" })
         assertTrue(readingPreferences.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        automation.waitForIdle(350, 5000)
         awaitNode { it.text?.toString() == "Typography" }
         openEbookCategory("Appearance")
         awaitNode { it.text?.toString() == "Reader Theme" }
@@ -198,6 +201,7 @@ class ShellNavigationTest {
             clickSettingsRow("Open-source licenses", "Application information", "Links")
             awaitNode { it.text?.toString() == "Core libraries" }
             automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+            awaitNode { it.text?.toString() == versionLabel }
             clickSettingsRow("Open-source licenses", "Application information", "Links")
             awaitNode { it.text?.toString() == "Core libraries" }
             clickSettingsBack()
@@ -210,14 +214,20 @@ class ShellNavigationTest {
     private fun openEbookCategory(label: String) {
         awaitNode { it.text?.toString() == "Typography" }
         automation.waitForIdle(350, 5000)
-        val row = awaitNode(label) { it.isClickable && it.hasLabel(label) }
-        assertTrue(row.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+        val row = awaitNode(label) { it.isVisibleToUser && it.isClickable && it.hasLabel(label) }
+        tap(Rect().also(row::getBoundsInScreen))
+        automation.waitForIdle(350, 5000)
     }
 
     private fun clickSettingsBack() {
+        automation.waitForIdle(350, 5000)
+        if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
         val back = instrumentation.targetContext.getString(R.string.navigate_back)
         val button = awaitNode { it.isClickable && it.hasLabel(back) }
         assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        automation.waitForIdle(350, 5000)
+        if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
     }
 
     private fun expectedStatusLabel(status: UpdateStatus): String = when (status) {
@@ -235,10 +245,16 @@ class ShellNavigationTest {
     private fun clickSettingsRow(label: String, vararg groups: String) {
         val deadline = SystemClock.uptimeMillis() + 6000
         while (SystemClock.uptimeMillis() < deadline) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
             val root = automation.rootInActiveWindow
             val row = root?.find { it.isVisibleToUser && it.isClickable && it.hasLabel(label) }
-            if (row != null && row.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+            if (row != null && row.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                automation.waitForIdle(350, 5000)
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                return
+            }
             val scroll = root?.find { node -> node.isScrollable && groups.any { node.hasLabel(it) } }
+                ?: root?.find { it.isVisibleToUser && it.isScrollable }
             scroll?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
             SystemClock.sleep(350)
         }
@@ -272,6 +288,7 @@ class ShellNavigationTest {
     ): AccessibilityNodeInfo {
         val deadline = SystemClock.uptimeMillis() + 6000
         while (SystemClock.uptimeMillis() < deadline) {
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
             automation.rootInActiveWindow?.find(predicate)?.let { return it }
             SystemClock.sleep(100)
         }
