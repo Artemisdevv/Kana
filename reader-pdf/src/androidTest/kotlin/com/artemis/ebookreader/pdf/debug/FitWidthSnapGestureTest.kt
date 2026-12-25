@@ -213,7 +213,7 @@ class FitWidthSnapGestureTest {
     }
 
     /** Injects one real two-pointer stream and samples it between native detector events. */
-    private class Fingers(
+    internal class Fingers(
         private val instrumentation: Instrumentation,
         private val bounds: Rect,
         private val outward: Boolean,

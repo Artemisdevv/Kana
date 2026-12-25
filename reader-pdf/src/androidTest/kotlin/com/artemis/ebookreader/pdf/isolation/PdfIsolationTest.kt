@@ -63,10 +63,11 @@ private fun evidence(context: Context, before: BeforeOpen): Bundle = Bundle().ap
             putBoolean("engineMapped", path == bundledPath || path == "${context.applicationInfo.nativeLibraryDir}/libpdfium.so")
             return@forEachIndexed
         }
-        val pc = address.removePrefix("0x").toLongOrNull(16)
+        // x86_64 can map the vsyscall page above Long.MAX_VALUE.
+        val pc = address.removePrefix("0x").toULongOrNull(16)
         val segment = maps.singleOrNull { line ->
             val (low, high) = line.substringBefore(' ').split('-')
-            pc != null && pc in low.toLong(16) until high.toLong(16)
+            pc != null && pc in low.toULong(16) until high.toULong(16)
         }?.trim()?.split(Regex("\\s+"), limit = 6)
         val name = path.substringAfterLast('/')
         val entry = "lib/${Build.SUPPORTED_ABIS.first()}/$name"

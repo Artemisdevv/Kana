@@ -18,7 +18,12 @@ import org.junit.Test
 class ZoomablePdfRecyclerViewTest {
     @Before
     fun startWithContinuousMode() {
-        PdfReaderPreferences(InstrumentationRegistry.getInstrumentation().targetContext).paginated = false
+        PdfReaderPreferences(InstrumentationRegistry.getInstrumentation().targetContext).apply {
+            paginated = false
+            fullscreen = false
+            // FitWidthSnapGestureTest exercises the detent separately.
+            snapToFitWidth = false
+        }
     }
 
     @Test
@@ -39,31 +44,21 @@ class ZoomablePdfRecyclerViewTest {
             val bounds = zoomSurface.bounds
             val centerX = bounds.centerX().toFloat()
             val centerY = bounds.centerY().toFloat()
-            val startSpan = 160f
-            val endSpan = 340f
-            val steps = 18
-            val minimumFirst = Array(steps) { step ->
-                val progress = step / (steps - 1f)
-                pointer(centerX - 340f + 290f * progress, centerY)
+            val startSpan = bounds.width() * .28f
+            val endSpan = bounds.width() * .46f
+            val steps = 36
+            // The minimum native span can exceed the horizontal travel on high-density displays.
+            FitWidthSnapGestureTest.Fingers(instrumentation, bounds, outward = false).use { fingers ->
+                fingers.moveTo(.6f)
             }
-            val minimumSecond = Array(steps) { step ->
-                val progress = step / (steps - 1f)
-                pointer(centerX + 340f - 290f * progress, centerY)
-            }
-            assertTrue("Minimum-scale pinch should be injected", zoomSurface.performMultiPointerGesture(minimumFirst, minimumSecond))
             device.waitForIdle()
             Thread.sleep(250)
             assertEquals("Pinch should clamp at the approved minimum", 0.8f, activity.zoomScaleForDiagnostics, 0.03f)
 
-            val firstFinger = Array(steps) { step ->
-                val progress = step / (steps - 1f)
-                pointer(centerX - startSpan + (startSpan - endSpan) * progress, centerY)
+            FitWidthSnapGestureTest.Fingers(instrumentation, bounds, outward = true).use { fingers ->
+                fingers.referenceScale = activity.zoomScaleForDiagnostics
+                fingers.moveTo(1.20f)
             }
-            val secondFinger = Array(steps) { step ->
-                val progress = step / (steps - 1f)
-                pointer(centerX + startSpan + (endSpan - startSpan) * progress, centerY)
-            }
-            assertTrue("Pinch gesture should be injected", zoomSurface.performMultiPointerGesture(firstFinger, secondFinger))
             device.waitForIdle()
             Thread.sleep(250)
 
@@ -76,11 +71,11 @@ class ZoomablePdfRecyclerViewTest {
 
             val movingFirst = Array(steps) { step ->
                 val progress = step / (steps - 1f)
-                pointer(centerX - 150f - 50f * progress, centerY - 120f - 40f * progress)
+                pointer(centerX - startSpan - 50f * progress, centerY - 120f - 40f * progress)
             }
             val movingSecond = Array(steps) { step ->
                 val progress = step / (steps - 1f)
-                pointer(centerX + 150f + 290f * progress, centerY + 120f - 60f * progress)
+                pointer(centerX + startSpan + (endSpan - startSpan) * progress, centerY + 120f - 60f * progress)
             }
             assertTrue("Moving-focal pinch should be injected", zoomSurface.performMultiPointerGesture(movingFirst, movingSecond))
             device.waitForIdle()
@@ -94,11 +89,11 @@ class ZoomablePdfRecyclerViewTest {
 
             val inwardFirst = Array(steps) { step ->
                 val progress = step / (steps - 1f)
-                pointer(centerX - endSpan + (endSpan - 210f) * progress, centerY)
+                pointer(centerX - endSpan + (endSpan - startSpan) * progress, centerY)
             }
             val inwardSecond = Array(steps) { step ->
                 val progress = step / (steps - 1f)
-                pointer(centerX + endSpan - (endSpan - 210f) * progress, centerY)
+                pointer(centerX + endSpan - (endSpan - startSpan) * progress, centerY)
             }
             assertTrue("Reverse pinch gesture should be injected", zoomSurface.performMultiPointerGesture(inwardFirst, inwardSecond))
             device.waitForIdle()
@@ -108,11 +103,11 @@ class ZoomablePdfRecyclerViewTest {
 
             val outwardFirst = Array(steps) { step ->
                 val progress = step / (steps - 1f)
-                pointer(centerX - 210f + (210f - endSpan) * progress, centerY)
+                pointer(centerX - startSpan + (startSpan - endSpan) * progress, centerY)
             }
             val outwardSecond = Array(steps) { step ->
                 val progress = step / (steps - 1f)
-                pointer(centerX + 210f + (endSpan - 210f) * progress, centerY)
+                pointer(centerX + startSpan + (endSpan - startSpan) * progress, centerY)
             }
             assertTrue("Repeated outward pinch gesture should be injected", zoomSurface.performMultiPointerGesture(outwardFirst, outwardSecond))
             device.waitForIdle()
@@ -200,7 +195,9 @@ class ZoomablePdfRecyclerViewTest {
             assertTrue("A pan reaching the page edge must not turn it", activity.diagnosticPageTurns.isEmpty())
             assertEquals("The pan should stop at the right edge", activity.horizontalMinForDiagnostics, activity.translateXForDiagnostics, 2f)
 
-            device.swipe(bounds.right - 80, centerY, bounds.right - 8, centerY, 12)
+            // Keep the gesture inside the reader's edge zone and away from the system back inset.
+            val edge = (48 * context.resources.displayMetrics.density).toInt()
+            assertTrue(device.swipe(bounds.right - edge + 2, centerY, bounds.right - edge / 3, centerY, 16))
             device.waitForIdle()
             assertTrue("An inward edge swipe must not turn the page", activity.diagnosticPageTurns.isEmpty())
             assertTrue("The inward swipe should leave the edge (x=${activity.translateXForDiagnostics}, min=${activity.horizontalMinForDiagnostics})",
