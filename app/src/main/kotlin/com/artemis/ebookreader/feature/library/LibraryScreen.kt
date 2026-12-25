@@ -59,8 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.ShelfBook
-import com.artemis.ebookreader.data.library.sourceLabel
-import com.artemis.ebookreader.data.library.isPdf
+import com.artemis.ebookreader.data.library.BookFormat
+import com.artemis.ebookreader.data.library.pdfPageProgress
 import com.artemis.ebookreader.data.preferences.LibraryLayout
 import com.artemis.ebookreader.data.preferences.LibraryViewMode
 import com.artemis.ebookreader.ui.BookCover
@@ -70,7 +70,7 @@ import com.artemis.ebookreader.ui.repairMessage
 import com.artemis.ebookreader.ui.BookRowCoverHeight
 import com.artemis.ebookreader.ui.BookSelectionMark
 import com.artemis.ebookreader.ui.libraryBookGesture
-import com.artemis.ebookreader.ui.pdfLibraryLabel
+import com.artemis.ebookreader.ui.label
 import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.transitionInput
@@ -218,11 +218,8 @@ internal fun LibraryScreen(
                                                     }
                                                 }
                                                 entry.repairMessage()?.let { Text(stringResource(it), style = MaterialTheme.typography.labelSmall) }
-                                                val label = entry.sourceLabel
-                                                if (label != null) {
-                                                    Text(label, style = MaterialTheme.typography.labelSmall)
-                                                } else if (entry.isPdf) {
-                                                    Text(entry.pdfLibraryLabel(), style = MaterialTheme.typography.labelSmall)
+                                                entry.pdfPageProgress()?.let {
+                                                    Text(it.label(), style = MaterialTheme.typography.labelSmall)
                                                 }
                                             }
                                         }
@@ -235,6 +232,7 @@ internal fun LibraryScreen(
                                     contentPadding = PaddingValues(bottom = contentBottom),
                                 ) {
                                     items(filteredBooks, key = { it.shelf.book.bookId }) { item ->
+                                                    format = BookFormat.fromStorage(entry.format),
                                         val book = item.shelf
                                         val id = book.book.bookId
                                         val selected = visibleSelection?.ids?.contains(book.book.bookId)
