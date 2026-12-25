@@ -667,9 +667,10 @@ internal fun ReaderShell(
     }
     if (addingBooks) {
         val blocked by folders.addBlocked.collectAsStateWithLifecycle(initialValue = null)
+        val current by folders.step.collectAsStateWithLifecycle()
         val resume = !showOperation && blocked != null
         AddBooksSheet(
-            resumeLabel = if (resume) folders.step.value.libraryOperation()?.action else null,
+            resumeLabel = if (resume) current.libraryOperation()?.action else null,
             onDismiss = { addingBooks = false },
             blocked = if (importing) "A book is being imported." else blocked,
             onFiles = { picker.launch(arrayOf("*/*")) },

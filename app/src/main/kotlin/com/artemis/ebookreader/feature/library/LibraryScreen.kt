@@ -340,8 +340,7 @@ private fun LibraryRefresh(
     }
     val state = rememberPullToRefreshState()
     val scope = rememberCoroutineScope()
-    val allowed by folders.refreshAllowed.collectAsStateWithLifecycle(
-        initialValue = folders.step.value.allowsRescan(folders.canRetry))
+    val allowed by folders.refreshAllowed.collectAsStateWithLifecycle(initialValue = false)
     val importing by library.importing.collectAsStateWithLifecycle()
     val isAtTop by rememberUpdatedState(atTop)
     var startedAtTop by remember { mutableStateOf(true) }
