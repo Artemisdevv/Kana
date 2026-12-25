@@ -1,11 +1,89 @@
 package com.artemis.ebookreader.data.library
 
-import com.artemis.ebookreader.feature.library.FolderSelection
+import com.artemis.ebookreader.feature.library.*
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class FolderDiscoveryTest {
+    @Test fun refreshUsesOnlyTheLastAuthorizedDiscoveryTree() {
+        val recent = setOf("older", "selected")
+        val grants = listOf("unrelated", "selected", "older")
+        assertEquals("selected", rescanTarget("selected", recent, grants))
+        assertEquals("older", rescanTarget("older", recent, grants))
+        assertNull(rescanTarget("revoked", recent, grants))
+        assertNull(rescanTarget("selected", recent, emptyList()))
+        assertNull(rescanTarget(null, emptySet(), grants))
+        assertEquals("selected", rescanTarget(null, recent, grants))
+        assertNull(rescanTarget(null, recent, listOf("older")))
+    }
+
+    @Test fun refreshCannotReplaceWorkOrSelections() {
+        val pending = FolderStep.Review(ScanCounts(), FolderSelection(emptyList()))
+        val importing = FolderStep.Importing(2, ImportSummary(1, 0, 0, 0))
+        assertTrue(FolderStep.Choose.allowsRescan(false))
+        assertFalse(FolderStep.Scanning(ScanCounts()).allowsRescan(false))
+        assertFalse(pending.allowsRescan(false))
+        assertFalse(importing.allowsRescan(false))
+        assertFalse(FolderStep.Interrupted.allowsRescan(true))
+        assertTrue(importing.finish(true).allowsRescan(false))
+    }
+
+    @Test fun operationCardFollowsDiscoveryAndImport() {
+        assertNull(FolderStep.Choose.libraryOperation())
+        val scan = FolderStep.Scanning(ScanCounts(found = 7)).libraryOperation()!!
+        assertEquals("7 books found", scan.summary)
+        assertTrue(scan.active)
+        assertNull(scan.fraction)
+        val review = FolderStep.Review(ScanCounts(), FolderSelection(emptyList())).libraryOperation()!!
+        assertEquals("Review books", review.action)
+        assertFalse(review.active)
+        val importing = FolderStep.Importing(10, ImportSummary(2, 1, 1, 1))
+        assertEquals(.5f, importing.libraryOperation()!!.fraction!!, 0f)
+        val cancelled = importing.finish(true).libraryOperation()!!
+        assertEquals("3 imported, 5 unprocessed", cancelled.summary)
+        assertFalse(cancelled.active)
+        assertEquals("View results", cancelled.action)
+        val finished = importing.copy(total = 5).finish(false).libraryOperation()!!
+        assertEquals("3 imported, 1 duplicate, 1 failed", finished.summary)
+        assertEquals("Partially imported", finished.title)
+        val failed = importing.copy(total = 1, summary = ImportSummary(0, 0, 0, 1)).finish(false)
+        assertEquals("Import failed", failed.libraryOperation()!!.title)
+    }
+
+    @Test fun partialResultsRemainAccurateAfterReopening() {
+        val step = FolderStep.Importing(13, ImportSummary(2, 3, 1, 4))
+        assertTrue(step.busy)
+        assertTrue(step.description().startsWith("10 of 13"))
+        val finished = step.finish(true)
+        assertFalse(finished.busy)
+        assertTrue(finished.result.cancelled)
+        assertEquals(3, finished.result.skipped)
+        assertEquals(finished, finished.encodeResult().decodeResult())
+        assertEquals("2 added, 3 duplicates, 4 failed, 1 relinked, 3 not processed", finished.description())
+        assertFalse(step.copy(total = 10).finish(true).result.cancelled)
+        assertNull("1,2,3".decodeResult())
+        assertNull("1,-1,2,3,4,1".decodeResult())
+    }
+
+    @Test fun retryMatchesConfirmedIdsOnlyEvenWhenProviderOrderChanges() {
+        val selection = FolderSelection(listOf("new", "third", "first").map {
+            FolderBook(it, "same.fb2", "", "fb2", false, null)
+        })
+        selection.restoreSelection(setOf("first", "missing", "third").mapTo(hashSetOf()) { it.selectionKey() })
+        assertEquals(listOf("third", "first"), selection.chosen().map { it.id }.toList())
+    }
+
+    @Test fun reviewDoesNotStartAnImport() {
+        val selection = FolderSelection(listOf(FolderBook("id", "A.fb2", "", "fb2", false, null)))
+        val review = FolderStep.Review(ScanCounts(found = 1), selection)
+        assertFalse(review.busy)
+        assertEquals("Review discovered books", review.entryLabel)
+        val confirmed = selection.chosen()
+        selection.set(0, false)
+        assertEquals("id", confirmed.single().id)
+    }
+
     @Test fun nestedFormatsCyclesMatchesAndFilters() = runBlocking {
         val queried = mutableSetOf<String>()
         val scan = discover("root", Children { id, visit ->

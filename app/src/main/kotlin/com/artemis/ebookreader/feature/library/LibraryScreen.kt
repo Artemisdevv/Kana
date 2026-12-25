@@ -7,6 +7,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +24,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,9 +43,13 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +88,7 @@ import com.artemis.ebookreader.ui.EmptyScreen
 import com.artemis.ebookreader.ui.Motion
 import com.artemis.ebookreader.ui.transitionInput
 
+internal const val OperationKey = "library-operation"
 private const val GridCoverRatio = 2f / 3f
 
 @Composable
@@ -89,6 +103,8 @@ internal fun LibraryScreen(
     active: Boolean = true,
     reveals: LibraryScrollReveal = remember { LibraryScrollReveal() },
     coverMotion: ((String, LibraryViewMode, () -> Boolean) -> BookCoverMotion)? = null,
+    folders: FolderSession? = null,
+    operationCard: (@Composable (Modifier) -> Unit)? = null,
     onOpen: (String) -> Unit,
 ) {
     val books by library.sortedBooks.collectAsStateWithLifecycle()
@@ -100,6 +116,17 @@ internal fun LibraryScreen(
     val contentBottom = bottomPadding + if (selection == null && searchQuery == null) 80.dp else 0.dp
     val excludedBottom = with(LocalDensity.current) { bottomPadding.roundToPx() }
     val rowCoverHeight = with(LocalDensity.current) { BookRowCoverHeight.roundToPx() }
+    // Lazy layouts normally anchor the first visible book by key when a new
+    // item precedes it. Only pin the start if the user was already at the top.
+    val hasCard = operationCard != null
+    var hadCard by rememberSaveable { mutableStateOf(hasCard) }
+    if (hadCard != hasCard) SideEffect {
+        if (hasCard) {
+            if (!gridState.canScrollBackward && !gridState.isScrollInProgress) gridState.requestScrollToItem(0)
+            if (!listState.canScrollBackward && !listState.isScrollInProgress) listState.requestScrollToItem(0)
+        }
+        hadCard = hasCard
+    }
     var lastMode by rememberSaveable { mutableStateOf(layout.mode) }
     LaunchedEffect(layout.mode) {
         if (layout.mode != lastMode) {
@@ -136,7 +163,11 @@ internal fun LibraryScreen(
             header(count, visibleSelection, selectableIds)
             if (total == null || filteredBooks == null) return@Column
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            LibraryRefresh(Modifier.weight(1f).fillMaxWidth(), folders, library, active && selection == null,
+                atTop = {
+                    if (layout.mode == LibraryViewMode.Grid) !gridState.canScrollBackward
+                    else !listState.canScrollBackward
+                }) {
                 Box(Modifier.fillMaxSize()) {
                     AnimatedContent(
                         targetState = layout.mode,
@@ -164,6 +195,10 @@ internal fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else spacing),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
+                                    if (operationCard != null) item(key = OperationKey, span = { GridItemSpan(maxLineSpan) }) {
+                                        operationCard(Modifier.animateItem(Motion.standard(Motion.Panel),
+                                            Motion.placement(), Motion.standard(Motion.Feedback)))
+                                    }
                                     items(filteredBooks, key = { it.shelf.book.bookId }) { item ->
                                         val entry = item.shelf
                                         val book = entry.book
@@ -200,6 +235,7 @@ internal fun LibraryScreen(
                                                                 it.offset.y + it.size.width / GridCoverRatio > viewport.viewportStartOffset
                                                         }
                                                     },
+                                                    format = BookFormat.fromStorage(entry.format),
                                                 )
                                                 Box(Modifier.fillMaxWidth()) {
                                                     Text(
@@ -231,8 +267,11 @@ internal fun LibraryScreen(
                                     state = listState,
                                     contentPadding = PaddingValues(bottom = contentBottom),
                                 ) {
+                                    if (operationCard != null) item(key = OperationKey) {
+                                        operationCard(Modifier.animateItem(Motion.standard(Motion.Panel),
+                                            Motion.placement(), Motion.standard(Motion.Feedback)).padding(12.dp, 8.dp))
+                                    }
                                     items(filteredBooks, key = { it.shelf.book.bookId }) { item ->
-                                                    format = BookFormat.fromStorage(entry.format),
                                         val book = item.shelf
                                         val id = book.book.bookId
                                         val selected = visibleSelection?.ids?.contains(book.book.bookId)
@@ -271,7 +310,7 @@ internal fun LibraryScreen(
                         }
                     }
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = filteredBooks.isEmpty(),
+                        visible = filteredBooks.isEmpty() && operationCard == null,
                         enter = fadeIn(Motion.standard(Motion.Panel)),
                         exit = fadeOut(Motion.standard(Motion.Feedback)),
                     ) {
@@ -286,6 +325,56 @@ internal fun LibraryScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryRefresh(
+    modifier: Modifier, folders: FolderSession?, library: LibraryViewModel,
+    active: Boolean, atTop: () -> Boolean, content: @Composable () -> Unit,
+) {
+    if (folders == null) {
+        Box(modifier) { content() }
+        return
+    }
+    val state = rememberPullToRefreshState()
+    val scope = rememberCoroutineScope()
+    val allowed by folders.refreshAllowed.collectAsStateWithLifecycle(
+        initialValue = folders.step.value.allowsRescan(folders.canRetry))
+    val importing by library.importing.collectAsStateWithLifecycle()
+    val isAtTop by rememberUpdatedState(atTop)
+    var startedAtTop by remember { mutableStateOf(true) }
+    val enabled by rememberUpdatedState(active && allowed && !importing && startedAtTop)
+    var checking by remember { mutableStateOf(false) }
+    val choose = rememberFolderPicker(folders) { uri ->
+        if (uri != null && !library.importing.value) folders.rescan(uri)
+    }
+    // Observe only the initial position. A scroll back to the first book can
+    // overshoot, but Material should only handle a pull begun at the top.
+    val refresh = modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            startedAtTop = isAtTop()
+        }
+    }
+    Box(refresh.pullToRefresh(isRefreshing = checking, state = state, enabled = enabled, onRefresh = {
+        if (enabled && startedAtTop && !checking) {
+            checking = true
+            scope.launch {
+                try {
+                    val last = folders.lastReadableTree()
+                    if (enabled && !library.importing.value && folders.step.value.allowsRescan(folders.canRetry)) {
+                        if (last == null) choose(null) else folders.rescan(last)
+                    }
+                } finally {
+                    checking = false
+                }
+            }
+        }
+    })) {
+        content()
+        PullToRefreshDefaults.Indicator(state, checking, Modifier.align(Alignment.TopCenter))
     }
 }
 

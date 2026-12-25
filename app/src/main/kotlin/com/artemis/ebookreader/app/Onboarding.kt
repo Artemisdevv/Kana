@@ -57,6 +57,13 @@ internal fun Onboarding(app: EBookReaderApplication, folders: FolderSession, ste
     val open by archives.open.collectAsStateWithLifecycle()
     var archive by rememberSaveable { mutableStateOf(false) }
     var scanning by rememberSaveable { mutableStateOf(false) }
+    val folderRequest by folders.open.collectAsStateWithLifecycle()
+    LaunchedEffect(folderRequest) {
+        folderRequest?.let {
+            if (folders.open.compareAndSet(it, null) && it == folders.token) scanning = true
+        }
+    }
+    val folderEntry by folders.entry.collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(open) {
         if (open) {
             archives.open.value = false
@@ -104,6 +111,9 @@ internal fun Onboarding(app: EBookReaderApplication, folders: FolderSession, ste
                             IconButton(::back) {
                                 Icon(painterResource(R.drawable.ic_back), stringResource(R.string.navigate_back))
                             }
+                            if (page != null && folderEntry != null) TextButton(onClick = { scanning = true }) {
+                                Text(folderEntry.orEmpty(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                             if (page == null) Text(stringResource(R.string.restore_config),
                                 style = MaterialTheme.typography.titleLarge)
                         }
@@ -131,7 +141,7 @@ internal fun Onboarding(app: EBookReaderApplication, folders: FolderSession, ste
     }
     if (scanning) FolderScan(folders, pickImmediately = true) { result ->
         scanning = false
-        setup.move(step.afterFolder(result))
+        if (setup.step.value == SetupStep.Books) setup.move(SetupStep.Books.afterFolder(result))
     }
 }
 

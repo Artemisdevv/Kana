@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val setup by app.archives.onboarding.step.collectAsStateWithLifecycle()
                 if (setup != SetupStep.Done) {
-                    Onboarding(app, library.folders, setup)
+                    Onboarding(app, app.folders, setup)
                     return@EBookReaderTheme
                 }
                 val completion by app.installedReleases.pending.collectAsStateWithLifecycle()

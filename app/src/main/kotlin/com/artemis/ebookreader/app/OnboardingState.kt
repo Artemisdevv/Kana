@@ -16,6 +16,7 @@ internal enum class SetupStep {
     val next get() = entries.getOrNull(ordinal + 1) ?: Done
 
     fun afterFolder(result: FolderResult) = when {
+        this == Books && result == FolderResult.Background -> Personalize
         this != Books || result !is FolderResult.Completed -> this
         result.cancelled || result.summary.imported == 0 -> Books
         else -> Personalize

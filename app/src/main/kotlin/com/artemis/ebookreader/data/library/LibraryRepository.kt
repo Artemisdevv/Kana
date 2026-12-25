@@ -791,7 +791,10 @@ internal class LibraryRepository(
 
     suspend fun importBook(uri: Uri): ImportResult = importDocument(uri).result
 
-    suspend fun importDocument(uri: Uri, requirePdf: Boolean = false, matching: Book? = null, expectedPdf: String? = null): ImportedBookResult = withContext(Dispatchers.IO) {
+    suspend fun importDocument(
+        uri: Uri, requirePdf: Boolean = false, matching: Book? = null, expectedPdf: String? = null,
+        onOperation: (String, Boolean) -> Unit = { _, _ -> }, onConverted: (ImportResult) -> Unit = {},
+    ): ImportedBookResult = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val name = try {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -810,15 +813,27 @@ internal class LibraryRepository(
             null
         }
         val sourceName = name ?: uri.takeIf { it.scheme == "file" }?.lastPathSegment
-        importDocument(sourceName, mime.equals(BookFormat.Pdf.mimeType, ignoreCase = true), requirePdf, matching, expectedPdf) {
+        val display = sourceName.orEmpty().take(180)
+        onOperation(display, false)
+        importDocument(sourceName, mime.equals(BookFormat.Pdf.mimeType, ignoreCase = true), requirePdf, matching, expectedPdf,
+            onConverted = onConverted, onConversion = { onOperation(display, it) }) {
             if (requirePdf && uri.scheme == "file") {
                 ParcelFileDescriptor.AutoCloseInputStream(PdfiumDocumentOpener().openPublicPdf(context, uri))
             } else resolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable)
         }
     }
 
-    suspend fun importBooks(uris: List<Uri>): ImportSummary =
-        importBatch(uris) { importBook(it) }
+    suspend fun importBooks(
+        uris: List<Uri>, progress: (ImportSummary) -> Unit = {}, onOperation: (String, Boolean) -> Unit = { _, _ -> },
+        onItem: (ImportResult?, Exception?) -> Unit = { _, _ -> },
+    ): ImportSummary = importBatch(uris, progress, onItem) { uri ->
+        var committed: ImportResult? = null
+        try {
+            importDocument(uri, onOperation = onOperation, onConverted = { committed = it }).result
+        } catch (cancelled: CancellationException) {
+            committed ?: throw cancelled
+        }
+    }
 
     suspend fun sourceHints() = dao.sourceHints().mapTo(hashSetOf()) { it.filename to it.bytes }
 
@@ -826,8 +841,9 @@ internal class LibraryRepository(
         tree: Uri, books: Sequence<FolderBook>,
         onOperation: (filename: String, converting: Boolean) -> Unit,
         progress: (ImportSummary) -> Unit,
+        onItem: (ImportResult?, Exception?) -> Unit,
     ) =
-        importBatch(books.asIterable(), progress) { book ->
+        importBatch(books.asIterable(), progress, onItem) { book ->
             onOperation(book.name, false)
             val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, book.id)
             var committed: ImportResult? = null
@@ -846,6 +862,7 @@ internal class LibraryRepository(
     internal suspend fun <T> importBatch(
         items: Iterable<T>,
         progress: (ImportSummary) -> Unit = {},
+        onItem: (ImportResult?, Exception?) -> Unit = { _, _ -> },
         importOne: suspend (T) -> ImportResult,
     ): ImportSummary = withContext(Dispatchers.IO) {
         var added = 0
@@ -854,17 +871,22 @@ internal class LibraryRepository(
         var failed = 0
         for (item in items) {
             coroutineContext.ensureActive()
-            try {
-                when (importOne(item)) {
-                    ImportResult.Added -> added++
-                    ImportResult.Duplicate -> duplicate++
-                    ImportResult.Relinked -> relinked++
-                }
+            var failure: Exception? = null
+            val result = try {
+                importOne(item)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                failed++
+            } catch (error: Exception) {
+                failure = error
+                null
             }
+            when (result) {
+                ImportResult.Added -> added++
+                ImportResult.Duplicate -> duplicate++
+                ImportResult.Relinked -> relinked++
+                null -> failed++
+            }
+            onItem(result, failure)
             progress(ImportSummary(added, duplicate, relinked, failed))
         }
         ImportSummary(added, duplicate, relinked, failed)

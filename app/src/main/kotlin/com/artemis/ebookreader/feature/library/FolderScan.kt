@@ -1,6 +1,11 @@
 package com.artemis.ebookreader.feature.library
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.artemis.ebookreader.ui.Motion
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.text.format.Formatter
@@ -36,42 +41,45 @@ import com.artemis.ebookreader.data.library.ScanCounts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Composable
+internal fun rememberFolderPicker(session: FolderSession, onResult: (Uri?) -> Unit): (Uri?) -> Unit {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
+        picking = false
+        onResult(uri)
+    }
+    return { initial ->
+        if (!picking) {
+            picking = true
+            try {
+                picker.launch(initial)
+            } catch (_: android.content.ActivityNotFoundException) {
+                picking = false
+                if (session.step.value == FolderStep.Choose) session.step.value = FolderStep.Unavailable
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FolderScan(session: FolderSession, pickImmediately: Boolean = false, onResult: (FolderResult) -> Unit) {
     val step by session.step.collectAsStateWithLifecycle()
     val stopping by session.stopping.collectAsStateWithLifecycle()
-    val context = LocalContext.current.applicationContext
     fun close() {
-        when (val current = session.step.value) {
-            is FolderStep.Importing, is FolderStep.Scanning -> session.stop()
-            else -> {
-                session.step.value = FolderStep.Choose
-                onResult((current as? FolderStep.Finished)?.result ?: FolderResult.Cancelled)
-            }
+        val current = session.step.value
+        if (current.busy) {
+            onResult(FolderResult.Background)
+        } else {
+            session.dismiss()
+            onResult((current as? FolderStep.Finished)?.result ?: FolderResult.Cancelled)
         }
     }
-    if (step == FolderStep.Cancelled) {
-        LaunchedEffect(Unit) { close() }
-        return
-    }
-    var picking by rememberSaveable { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
-        picking = false
-        if (uri != null) session.scan(context, uri)
+    val launchPicker = rememberFolderPicker(session) { uri ->
+        if (uri != null) session.scan(uri)
         else if (pickImmediately && step == FolderStep.Choose) close()
     }
-    fun choose() {
-        if (!picking) {
-            picking = true
-            try {
-                picker.launch(session.tree.takeUnless { it == Uri.EMPTY })
-            } catch (_: android.content.ActivityNotFoundException) {
-                picking = false
-                session.step.value = FolderStep.Unavailable
-            }
-        }
-    }
+    fun choose() = launchPicker(session.tree.takeUnless { it == Uri.EMPTY })
     var launched by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (pickImmediately && !launched && step == FolderStep.Choose) {
@@ -79,7 +87,7 @@ internal fun FolderScan(session: FolderSession, pickImmediately: Boolean = false
             choose()
         }
     }
-    val busy = step is FolderStep.Importing || step is FolderStep.Scanning
+    val busy = step.busy
     val title = when (step) {
         is FolderStep.Review -> R.string.folder_select_title
         is FolderStep.Importing, is FolderStep.Finished -> R.string.add_books_title
@@ -90,44 +98,78 @@ internal fun FolderScan(session: FolderSession, pickImmediately: Boolean = false
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 TopAppBar(
-                    title = { Text(stringResource(title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = { Text(if (step is FolderStep.Finished) "Import results" else stringResource(title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     windowInsets = WindowInsets(0, 0, 0, 0),
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     navigationIcon = {
-                        if (!busy) IconButton(::close) {
+                        IconButton(::close) {
                             Icon(painterResource(R.drawable.ic_back), stringResource(R.string.navigate_back))
                         }
                     },
                     actions = {
-                        if (busy) TextButton(::close, enabled = !stopping) {
+                        if (step is FolderStep.Review) TextButton({ onResult(FolderResult.Background) }) {
+                            Text("Review later")
+                        }
+                        if (busy) TextButton({ session.stop() }, enabled = !stopping) {
                             Text(stringResource(if (stopping) R.string.folder_stopping else R.string.library_cancel))
                         }
                     },
                 )
-                Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f)) {
-                    when (val current = step) {
-                        FolderStep.Cancelled -> Unit
-                        FolderStep.Choose, FolderStep.Unavailable ->
-                            ChooseFolder(session, current == FolderStep.Unavailable, ::choose)
-                        is FolderStep.Review -> Review(current, session.tree, ::choose) { session.startImport(current) }
-                        is FolderStep.Scanning -> Operation(session.tree, R.string.folder_scanning) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Counts(current.counts)
+                if (step !is FolderStep.Finished && step != FolderStep.Interrupted) FolderPermission()
+                val offset = with(LocalDensity.current) { 96.dp.roundToPx() }
+                val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
+                AnimatedContent(step, modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f),
+                    contentKey = { it::class }, label = "Book import",
+                    transitionSpec = { Motion.sharedAxis(ltr, offset).using(null) }) { current ->
+                    Column(Modifier.fillMaxSize()) {
+                        when (current) {
+                            FolderStep.Interrupted -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
+                                Text(interruption)
+                                if (session.canRetry) Button({ session.scan(session.tree) }) { Text("Review previous selection") }
+                                TextButton(::close) { Text("Done") }
+                            }
+                            FolderStep.Choose, FolderStep.Unavailable ->
+                                ChooseFolder(session, current == FolderStep.Unavailable, ::choose)
+                            is FolderStep.Review -> Review(current, session.tree, ::choose) {
+                                if (session.startImport(current)) onResult(FolderResult.Background)
+                            }
+                            is FolderStep.Scanning -> Operation(session.tree, R.string.folder_scanning) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Counts(current.counts)
+                            }
+                            is FolderStep.Importing -> Operation(session.tree,
+                                if (current.converting) R.string.folder_converting else R.string.folder_importing) {
+                                val done = current.summary.processed
+                                current.filename?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                LinearProgressIndicator({ done.toFloat() / current.total }, Modifier.fillMaxWidth())
+                                Text(stringResource(R.string.folder_progress, done, current.total),
+                                    style = MaterialTheme.typography.titleMedium)
+                                Text(stringResource(R.string.folder_cancel_info), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            is FolderStep.Finished -> ImportResults(current, ::close)
                         }
-                        is FolderStep.Importing -> Operation(session.tree,
-                            if (current.converting) R.string.folder_converting else R.string.folder_importing) {
-                            val done = current.summary.processed
-                            current.filename?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                            LinearProgressIndicator({ done.toFloat() / current.total }, Modifier.fillMaxWidth())
-                            Text(stringResource(R.string.folder_progress, done, current.total),
-                                style = MaterialTheme.typography.titleMedium)
-                            Text(stringResource(R.string.folder_cancel_info), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        is FolderStep.Finished -> Completion(current.result, ::close)
                     }
+                }
+                if (busy) Button(::close, Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (pickImmediately) "Continue onboarding" else "Run in background")
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FolderPermission() {
+    if (android.os.Build.VERSION.SDK_INT < 33) return
+    val context = LocalContext.current
+    var show by rememberSaveable { mutableStateOf(
+        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+    ) }
+    val permission = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
+        show = false
+    }
+    if (show) TextButton(onClick = { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) {
+        Text("Allow progress notifications")
     }
 }
 
@@ -167,7 +209,7 @@ private fun ChooseFolder(session: FolderSession, unavailable: Boolean, choose: (
                 style = MaterialTheme.typography.titleMedium)
             recent.forEach { uri ->
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    FolderInfo(uri, Modifier.clickable { session.scan(context, uri) })
+                    FolderInfo(uri, Modifier.clickable { session.scan(uri) })
                 }
             }
         }
@@ -195,7 +237,7 @@ private fun FolderInfo(tree: Uri, modifier: Modifier = Modifier, change: (() -> 
 @Composable
 private fun Operation(tree: Uri, title: Int, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        FolderInfo(tree)
+        if (tree != Uri.EMPTY) FolderInfo(tree)
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(title), style = MaterialTheme.typography.headlineSmall)
             content()
@@ -232,6 +274,10 @@ private fun ColumnScope.Review(review: FolderStep.Review, tree: Uri, changeFolde
     }
     LazyColumn(Modifier.weight(1f)) {
         item { FolderInfo(tree, change = changeFolder) }
+        if (review.retryCount != null) item {
+            Text("Previous selection: ${review.retryCount} books. Check the matches before retrying. Already imported books will be skipped.",
+                Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         item { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Counts(review.counts) } }
         if (selection.books.isEmpty()) item {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -289,41 +335,4 @@ private fun BookRow(book: FolderBook, checked: Boolean, toggle: (Boolean) -> Uni
         trailingContent = { Checkbox(checked, onCheckedChange = null) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
-}
-
-@Composable
-private fun ColumnScope.Completion(result: FolderResult.Completed, close: () -> Unit) {
-    val summary = result.summary
-    val title = when {
-        result.cancelled -> R.string.folder_stopped
-        summary.failed > 0 && summary.imported + summary.duplicate == 0 -> R.string.folder_failed
-        summary.failed > 0 -> R.string.folder_partial
-        else -> R.string.folder_complete
-    }
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Text(stringResource(title), style = MaterialTheme.typography.headlineMedium)
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(Modifier.padding(vertical = 8.dp)) {
-                ResultRow(R.string.folder_added, summary.added)
-                ResultRow(R.string.folder_existing, summary.duplicate)
-                ResultRow(R.string.folder_repaired, summary.relinked)
-                ResultRow(R.string.folder_failures, summary.failed)
-                ResultRow(R.string.folder_unprocessed, result.skipped)
-            }
-        }
-    }
-    Button(close, Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(stringResource(R.string.folder_done))
-    }
-}
-
-@Composable
-private fun ResultRow(label: Int, count: Int) {
-    if (count == 0) return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(label), Modifier.weight(1f))
-        Text(count.toString(), style = MaterialTheme.typography.titleMedium)
-    }
 }

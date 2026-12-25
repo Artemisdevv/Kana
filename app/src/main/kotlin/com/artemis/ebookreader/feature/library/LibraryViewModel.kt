@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.library.BookFormat
 import com.artemis.ebookreader.data.library.ImportResult
-import com.artemis.ebookreader.data.library.ImportSummary
 import com.artemis.ebookreader.data.library.DeleteFailure
 import com.artemis.ebookreader.data.library.ExportFailure
 import com.artemis.ebookreader.data.library.ExportCancelled
@@ -64,7 +63,6 @@ internal class LibraryViewModel(
     private val layoutSettings: LibraryLayoutSettings,
 ) : ViewModel() {
     // Start each query on first use and retain its latest result for the lifetime of the ViewModel.
-    val folders = FolderSession(viewModelScope, repository)
     val books = repository.library.stateIn(viewModelScope, SharingStarted.Lazily, null)
     val history = repository.history.stateIn(viewModelScope, SharingStarted.Lazily, null)
     val externalPdfHistory = repository.externalPdfHistory.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -86,8 +84,6 @@ internal class LibraryViewModel(
     val importing = _importing.asStateFlow()
     private val _message = MutableStateFlow<Int?>(null)
     val message = _message.asStateFlow()
-    private val _importSummary = MutableStateFlow<ImportSummary?>(null)
-    val importSummary = _importSummary.asStateFlow()
     private val _selection = MutableStateFlow<LibrarySelection?>(null)
     val selection = _selection.asStateFlow()
     private var nextSelection = 0L
@@ -354,28 +350,6 @@ internal class LibraryViewModel(
                 _importing.value = false
             }
         }
-    }
-
-    fun importBooks(uris: List<Uri>) {
-        if (_importing.value) return
-        _importing.value = true
-        importJob = viewModelScope.launch {
-            try {
-                val summary = repository.importBooks(uris)
-                _importSummary.value = summary
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w("LibraryViewModel", "Book import failed", error)
-                _message.value = R.string.book_unreadable
-            } finally {
-                _importing.value = false
-            }
-        }
-    }
-
-    fun importSummaryShown(summary: ImportSummary) {
-        _importSummary.compareAndSet(summary, null)
     }
 
     fun messageShown(message: Int) {

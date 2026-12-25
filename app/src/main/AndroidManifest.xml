@@ -29,6 +29,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <service android:name=".feature.library.FolderService" android:foregroundServiceType="dataSync" android:exported="false" />
+        <receiver android:name=".feature.library.CancelFolder" android:exported="false" />
+        <activity android:name=".feature.library.OpenFolder" android:theme="@android:style/Theme.NoDisplay"
+            android:exported="false" />
         <service android:name=".app.UpdateDownloadService" android:foregroundServiceType="dataSync" android:exported="false" />
         <receiver android:name=".app.ArchiveCancel" android:exported="false" />
         <service android:name=".app.ArchiveService" android:foregroundServiceType="dataSync" android:exported="false" />

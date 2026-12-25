@@ -46,6 +46,7 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
 
     // Recovery alone uses the underlying preferences store directly.
     private val settingsStore by lazy { library.mutations.protect(readerAppearanceStore) }
+    val folders by lazy { com.artemis.ebookreader.feature.library.FolderSession(this) }
     val archives by lazy { Archives(this) }
     val ready = MutableStateFlow<Boolean?>(null)
     suspend fun awaitLibrary() {
@@ -122,6 +123,7 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
                 val settingUp = archives.onboarding.step.value != SetupStep.Done
                 if (settingUp) library.recover()
                 installedReleases.startup(settingUp)
+                folders.recover()
                 updateAlerts.observe()
                 ready.value = true
                 scope.launch { updates.startAutomaticCheck() }

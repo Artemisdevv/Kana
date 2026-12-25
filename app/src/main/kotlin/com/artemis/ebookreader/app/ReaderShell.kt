@@ -87,6 +87,10 @@ import com.artemis.ebookreader.feature.history.HistoryScreen
 import com.artemis.ebookreader.feature.home.HomeScreen
 import com.artemis.ebookreader.feature.library.AddBooksSheet
 import com.artemis.ebookreader.feature.library.FolderScan
+import com.artemis.ebookreader.feature.library.FolderStep
+import com.artemis.ebookreader.feature.library.LibraryOperationCard
+import com.artemis.ebookreader.feature.library.libraryOperation
+import com.artemis.ebookreader.feature.library.busy
 import com.artemis.ebookreader.feature.library.LibraryLayoutSheet
 import com.artemis.ebookreader.feature.library.BookDetailsScreen
 import com.artemis.ebookreader.feature.library.LibraryBookAction
@@ -187,10 +191,6 @@ internal fun ReaderShell(
         selectedDestination = destination
     }
     val archives = (androidx.compose.ui.platform.LocalContext.current.applicationContext as EBookReaderApplication).archives
-    val openArchive by archives.open.collectAsStateWithLifecycle()
-    LaunchedEffect(openArchive) {
-        if (openArchive) {
-            selectDestination(PrimaryDestination.Settings)
     val archivePage = selectedDestination == PrimaryDestination.Settings &&
         (settingsPage == SettingsPage.CreateBackup || settingsPage == SettingsPage.RestoreBackup)
     fun leaveSettingsPage() {
@@ -200,6 +200,10 @@ internal fun ReaderShell(
         }
         settingsPage = settingsPage?.parent
     }
+    val openArchive by archives.open.collectAsStateWithLifecycle()
+    LaunchedEffect(openArchive) {
+        if (openArchive) {
+            selectDestination(PrimaryDestination.Settings)
             settingsPage = if (archives.panel.value is Panel.Preview) SettingsPage.RestoreBackup else SettingsPage.Backup
             archives.open.value = false
         }
@@ -210,12 +214,22 @@ internal fun ReaderShell(
     val undoLabel = stringResource(R.string.undo)
     var addingBooks by rememberSaveable { mutableStateOf(false) }
     var scanning by rememberSaveable { mutableStateOf(false) }
-    if (scanning) FolderScan(library.folders) { scanning = false }
+    val folders = (androidx.compose.ui.platform.LocalContext.current.applicationContext as EBookReaderApplication).folders
+    val showOperation by folders.cardVisible.collectAsStateWithLifecycle(initialValue = folders.showsCard())
+    val folderRequest by folders.open.collectAsStateWithLifecycle()
+    LaunchedEffect(folderRequest) {
+        folderRequest?.let {
+            if (folders.open.compareAndSet(it, null) && it == folders.token) {
+                addingBooks = false
+                scanning = true
+            }
+        }
+    }
+    if (scanning) FolderScan(folders) { scanning = false }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        when (uris.size) {
-            0 -> Unit
-            1 -> library.importBook(uris.single())
-            else -> library.importBooks(uris)
+        if (uris.isNotEmpty() && !folders.step.value.busy && folders.step.value !is FolderStep.Review) {
+            if (folders.step.value != FolderStep.Choose) folders.dismiss()
+            if (uris.size == 1) library.importBook(uris.single()) else folders.importFiles(uris)
         }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -232,17 +246,6 @@ internal fun ReaderShell(
         library.exportDirectoryPicked(directory, librarySearch, defaultExportName)
     }
     val messageId = message
-    val importSummaryState by library.importSummary.collectAsStateWithLifecycle()
-    val currentSummary = importSummaryState
-    if (currentSummary != null) {
-        val text = stringResource(
-            R.string.books_import_summary, currentSummary.imported, currentSummary.duplicate, currentSummary.failed,
-        )
-        LaunchedEffect(currentSummary, text) {
-            snackbar.showSnackbar(text)
-            library.importSummaryShown(currentSummary)
-        }
-    }
     if (messageId != null) {
         val text = stringResource(messageId)
         LaunchedEffect(messageId, text) {
@@ -372,7 +375,7 @@ internal fun ReaderShell(
             snackbarHost = { SnackbarHost(snackbar) },
             floatingActionButton = {
                 if (selectedDestination == PrimaryDestination.Library && detailsBookId == null &&
-                    librarySearch == null && !importing && library.selection.collectAsStateWithLifecycle().value == null &&
+                    librarySearch == null && library.selection.collectAsStateWithLifecycle().value == null &&
                     library.bulkProgress.collectAsStateWithLifecycle().value == null
                 ) {
                     FloatingActionButton(onClick = { addingBooks = true }) {
@@ -430,7 +433,7 @@ internal fun ReaderShell(
                                         onShowUpdate = onShowUpdate,
                                         importing = importing,
                                         onScan = { scanning = true },
-                                        onImportBook = { picker.launch(arrayOf("*/*")) },
+                                        onImportBook = { if (showOperation) scanning = true else picker.launch(arrayOf("*/*")) },
                                         selectedPage = selection,
                                         wide = wide,
                                     )
@@ -511,6 +514,10 @@ internal fun ReaderShell(
                                                                 searchQuery = librarySearch,
                                                                 active = active,
                                                                 reveals = libraryReveals,
+                                                                folders = folders,
+                                                                operationCard = if (!showOperation) null else { modifier ->
+                                                                    LibraryOperationCard(folders, { scanning = true }, modifier)
+                                                                },
                                                                 coverMotion = { id, mode, inViewport ->
                                                                     BookCoverMotion(sharedScope, visibility, LibraryCoverKey(id, mode), inViewport)
                                                                 },
@@ -659,10 +666,21 @@ internal fun ReaderShell(
         }
     }
     if (addingBooks) {
+        val blocked by folders.addBlocked.collectAsStateWithLifecycle(initialValue = null)
+        val resume = !showOperation && blocked != null
         AddBooksSheet(
+            resumeLabel = if (resume) folders.step.value.libraryOperation()?.action else null,
             onDismiss = { addingBooks = false },
+            blocked = if (importing) "A book is being imported." else blocked,
             onFiles = { picker.launch(arrayOf("*/*")) },
-            onScan = { scanning = true },
+            onResults = if (!showOperation && !resume && folders.previous != null) ({
+                folders.reopenResults()
+                scanning = true
+            }) else null,
+            onScan = {
+                if (!resume && !folders.step.value.busy && folders.step.value !is FolderStep.Review) folders.dismiss()
+                scanning = true
+            },
         )
     }
     if (selectedDestination == PrimaryDestination.Library && detailsBookId == null && showLibraryLayout) {

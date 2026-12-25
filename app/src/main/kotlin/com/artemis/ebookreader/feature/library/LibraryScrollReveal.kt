@@ -94,13 +94,13 @@ internal fun trackLibraryViewport(
                     val layout = grid.layoutInfo
                     val bottom = layout.viewportEndOffset - excludedBottom
                     layout.visibleItemsInfo.mapNotNull {
-                        if (it.offset.y < bottom) VisibleBook(it.key as String, it.offset.y) else null
+                        if (it.key != OperationKey && it.offset.y < bottom) VisibleBook(it.key as String, it.offset.y) else null
                     }
                 } else {
                     val layout = checkNotNull(list).layoutInfo
                     val bottom = layout.viewportEndOffset - excludedBottom
                     layout.visibleItemsInfo.mapNotNull {
-                        if (it.offset < bottom) VisibleBook(it.key as String, it.offset) else null
+                        if (it.key != OperationKey && it.offset < bottom) VisibleBook(it.key as String, it.offset) else null
                     }
                 },
                 scrolling = grid?.isScrollInProgress ?: (list?.isScrollInProgress == true),

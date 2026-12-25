@@ -44,6 +44,9 @@ class OnboardingStateTest {
         val success = FolderResult.Completed(ImportSummary(1, 0, 0, 0), 0, false)
         val page = SetupStep.Books
         assertEquals(SetupStep.Personalize, page.afterFolder(success))
+        assertEquals(SetupStep.Personalize, page.afterFolder(FolderResult.Background))
+        assertEquals(SetupStep.Ready, SetupStep.Ready.afterFolder(FolderResult.Background))
+        assertEquals(SetupStep.Done, SetupStep.Done.afterFolder(success))
         assertEquals(page, page.afterFolder(FolderResult.Cancelled))
         assertEquals(page, page.afterFolder(success.copy(cancelled = true)))
         assertEquals(page, page.afterFolder(success.copy(summary = ImportSummary(0, 1, 0, 1))))
