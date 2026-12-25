@@ -11,20 +11,30 @@ class ArchiveStateTest {
 
     @Test fun settingsHierarchy() {
         assertNull(SettingsPage.Backup.parent)
-        assertEquals(SettingsPage.Backup, SettingsPage.DataBackup.parent)
-        assertEquals(SettingsPage.Backup, SettingsPage.FullBackup.parent)
+        assertEquals(SettingsPage.Backup, SettingsPage.RestoreBackup.parent)
+        assertEquals(SettingsPage.Backup, SettingsPage.CreateBackup.parent)
     }
 
-    @Test fun presetsAndOverrides() {
+    @Test fun presetsIncludePreferences() {
         assertEquals(Category.full, ExportChoice(true).categories)
         val data = ExportChoice(false)
         assertEquals(Category.full - Category.FILES, data.categories)
         assertEquals(Compression.BALANCED, data.compression)
         for (level in Compression.entries) {
-            val choice = data.copy(categories = setOf(Category.FILES), compression = level)
-            assertEquals(setOf(Category.FILES), choice.categories)
+            val choice = data.copy(compression = level)
+            assertEquals(Category.readingOnly, choice.categories)
             assertEquals(level, choice.compression)
         }
+    }
+
+    @Test fun onlyReplacementRequiresAdditionalConfirmation() {
+        val all = Panel.Preview(preview, Selection(preview.categories))
+        assertFalse(all.needsConfirmation)
+        assertEquals("Restore backup", all.actionLabel)
+        val subset = all.copy(selection = Selection(setOf(Category.READER)))
+        assertFalse(subset.needsConfirmation)
+        assertEquals("Restore selected data", subset.actionLabel)
+        assertTrue(subset.copy(selection = subset.selection.copy(replace = true)).needsConfirmation)
     }
 
     @Test fun rejectUnavailableEmptyAndUnverified() {

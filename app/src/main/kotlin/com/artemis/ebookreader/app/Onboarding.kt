@@ -72,7 +72,10 @@ internal fun Onboarding(app: EBookReaderApplication, folders: FolderSession, ste
     LaunchedEffect(destination) { motion.animateTo(destination) }
     val previous = if (archive) SetupStep.Restore else step.previous
     fun back() {
-        if (archive) archive = false
+        if (archive) {
+            archives.discardPreview()
+            archive = false
+        }
         else if (previous != null) setup.move(previous)
     }
     PredictiveBackHandler(enabled = previous != null && !scanning) { events ->
@@ -101,14 +104,12 @@ internal fun Onboarding(app: EBookReaderApplication, folders: FolderSession, ste
                             IconButton(::back) {
                                 Icon(painterResource(R.drawable.ic_back), stringResource(R.string.navigate_back))
                             }
-                            if (page == null) Text(stringResource(R.string.restore_group),
+                            if (page == null) Text(stringResource(R.string.restore_config),
                                 style = MaterialTheme.typography.titleLarge)
                         }
                     }
                     if (page == null) {
-                        SettingsColumn(0.dp) {
-                            ArchiveSettings(SettingsPage.Backup, {}, { archive = false }, restoreOnly = true)
-                        }
+                        ArchiveSettings(SettingsPage.RestoreBackup, {}, { archive = false })
                     } else {
                         SetupPage(app, page, panel is Panel.Running, onNext = {
                             if (page == step && !archive) when (page) {

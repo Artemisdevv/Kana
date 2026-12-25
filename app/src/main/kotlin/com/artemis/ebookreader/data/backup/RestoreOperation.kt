@@ -40,6 +40,7 @@ internal data class RestorePreview(
     val changedExisting: Int = 0,
     val conflictCounts: Map<String, Int> = emptyMap(),
     val formatVersion: Int = 1, val verified: Boolean = true,
+    val originals: Int = 0, val positions: Int = 0, val hasReaderPreferences: Boolean = false, val hasAppPreferences: Boolean = false,
 )
 
 internal sealed interface RestoreResult {
@@ -328,6 +329,12 @@ internal class RestoreOperation(
                     it.bookId in plan.scope && assets[it.assetSha256]?.state == "MISSING"
                 }
             },
+            originals = if (files) rows.assets.count { it.originalAvailable } else 0,
+            positions = if (Category.PROGRESS in b.categories) rows.states.count {
+                it.locator != null || it.progression != null || it.section != null || it.positionUpdatedAt != null
+            } + rows.unresolved.size else 0,
+            hasReaderPreferences = b.reader.isNotEmpty() || b.pdf.isNotEmpty(),
+            hasAppPreferences = b.settings.isNotEmpty(),
             savedBookmarks = plan.changes.bookmarks.count { !it.locationKey.startsWith("unresolved:") },
             savedHighlights = plan.changes.highlights.count { !it.rangeKey.startsWith("unresolved:") },
             targets = if (options.replace) plan.before.books.filter { it.bookId in plan.scope } else emptyList(),

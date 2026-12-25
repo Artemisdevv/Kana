@@ -191,7 +191,16 @@ internal fun ReaderShell(
     LaunchedEffect(openArchive) {
         if (openArchive) {
             selectDestination(PrimaryDestination.Settings)
-            settingsPage = SettingsPage.Backup
+    val archivePage = selectedDestination == PrimaryDestination.Settings &&
+        (settingsPage == SettingsPage.CreateBackup || settingsPage == SettingsPage.RestoreBackup)
+    fun leaveSettingsPage() {
+        if (archivePage) {
+            archives.discardPreview()
+            screenState.removeState("settings-${settingsPage?.name}")
+        }
+        settingsPage = settingsPage?.parent
+    }
+            settingsPage = if (archives.panel.value is Panel.Preview) SettingsPage.RestoreBackup else SettingsPage.Backup
             archives.open.value = false
         }
     }
@@ -255,7 +264,7 @@ internal fun ReaderShell(
                 if (previewBook) detailsMotion.seekTo(it.progress, targetState = null)
             }
             when {
-                selectedDestination == PrimaryDestination.Settings && settingsPage != null -> settingsPage = settingsPage?.parent
+                selectedDestination == PrimaryDestination.Settings && settingsPage != null -> leaveSettingsPage()
                 selectedDestination == PrimaryDestination.History && historySearch != null -> historySearch = null
                 selectedDestination == PrimaryDestination.Library && detailsBookId != null -> detailsBookId = null
                 selectedDestination == PrimaryDestination.Library && library.selection.value != null -> library.clearSelection()
@@ -299,7 +308,7 @@ internal fun ReaderShell(
             },
             navigationIcon = {
                 if (page != null) {
-                    IconButton(onClick = { settingsPage = page.parent }) {
+                    IconButton(onClick = { leaveSettingsPage() }) {
                         Icon(painterResource(R.drawable.ic_back), stringResource(R.string.navigate_back))
                     }
                 }
@@ -352,10 +361,10 @@ internal fun ReaderShell(
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // Even an Expanded window may be too narrow after reserving the rail and display insets.
-        val splitSettings = wide && paneDirective.maxHorizontalPartitions >= 2 &&
+        val splitSettings = !archivePage && wide && paneDirective.maxHorizontalPartitions >= 2 &&
             maxWidth - railSpace - safeHorizontal >= 800.dp
         Scaffold(
-            modifier = if (wide) {
+            modifier = if (wide && !archivePage) {
                 Modifier.windowInsetsPadding(safeInsets.only(WindowInsetsSides.Start)).padding(start = railSpace)
             } else {
                 Modifier
@@ -372,7 +381,7 @@ internal fun ReaderShell(
                 }
             },
             bottomBar = {
-                if (!wide) PrimaryNavigationBar(selectedDestination, selectDestination)
+                if (!wide && !archivePage) PrimaryNavigationBar(selectedDestination, selectDestination)
             },
         ) { contentPadding ->
             val framePadding = PaddingValues(
@@ -413,7 +422,7 @@ internal fun ReaderShell(
                                         scope = scope,
                                         bottomPadding = bottomPadding,
                                         onOpenPage = {
-                                            if (it == SettingsPage.FullBackup || it == SettingsPage.DataBackup)
+                                            if (it == SettingsPage.CreateBackup || it == SettingsPage.RestoreBackup)
                                                 screenState.removeState("settings-${it.name}")
                                             settingsPage = it
                                         },
@@ -638,7 +647,7 @@ internal fun ReaderShell(
                 }
             }
         }
-        if (wide) {
+        if (wide && !archivePage) {
             FloatingNavigationRail(
                 selected = selectedDestination,
                 onSelect = selectDestination,

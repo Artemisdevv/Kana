@@ -135,6 +135,17 @@ class ArchiveWriterTest {
         }
     }
 
+    @Test fun bothCreationPresetsWritePortablePreferences() {
+        for (full in listOf(true, false)) {
+            val choice = com.artemis.ebookreader.app.ExportChoice(full)
+            ZipFile(export(categories = choice.categories)).use { zip ->
+                assertEquals("""{"reader":{"reader_scroll":true},"pdf":{"paginated":true}}""", zip.rows("reader").single().toString())
+                assertEquals("""{"library_file_types":["fb2","pdf"]}""", zip.rows("settings").single().toString())
+                assertEquals(full, zip.entries().asSequence().any { it.name.startsWith("objects/") })
+            }
+        }
+    }
+
     @Test fun preferencesAndCustomization() {
         ZipFile(export(categories = Category.readingOnly - setOf(Category.PROGRESS, Category.HISTORY,
             Category.HIGHLIGHTS, Category.BOOKMARKS))).use { zip ->

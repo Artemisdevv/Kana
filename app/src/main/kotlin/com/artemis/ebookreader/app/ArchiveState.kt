@@ -20,8 +20,9 @@ internal fun sizeText(bytes: Long): String {
     return String.format(Locale.getDefault(), "%.1f %s", bytes.toDouble() / (1L shl (10 * index)),
         listOf("B", "KiB", "MiB", "GiB")[index])
 }
-internal data class ExportChoice(val full: Boolean, val categories: Set<Category> =
-    if (full) Category.full else Category.readingOnly, val compression: Compression = Compression.BALANCED)
+internal data class ExportChoice(val full: Boolean, val compression: Compression = Compression.BALANCED) {
+    val categories = if (full) Category.full else Category.readingOnly
+}
 
 internal data class Selection(val categories: Set<Category>, val replace: Boolean = false,
     val opt: Set<String> = emptySet()) {
@@ -53,7 +54,15 @@ internal sealed interface Panel {
             records?.let { add("$it records") }
         }.joinToString(" · ")
     }
-    data class Preview(val info: RestorePreview, val selection: Selection, val reviewed: RestoreOptions? = null) : Panel
+    data class Preview(val info: RestorePreview, val selection: Selection, val reviewed: RestoreOptions? = null,
+        val filename: String? = null) : Panel {
+        val needsConfirmation get() = selection.replace && reviewed == null
+        val actionLabel get() = when {
+            reviewed != null && selection.replace -> "Replace selected data"
+            selection.categories == info.categories -> "Restore backup"
+            else -> "Restore selected data"
+        }
+    }
     data class Result(val title: String, val detail: String) : Panel
 }
 internal fun BackupResult.completionTime(clock: () -> Long = System::currentTimeMillis): Long? =

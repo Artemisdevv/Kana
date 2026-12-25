@@ -80,15 +80,6 @@ class ArchiveSettingsDeviceTest {
         fail("Selection not exposed for $label")
     }
 
-    private fun assertBookFiles(expected: Boolean) {
-        repeat(40) {
-            val row = control("Book files")
-            if (row.refresh() && row.isCheckable && row.isChecked == expected) return
-            SystemClock.sleep(100)
-        }
-        fail("Book files checkbox did not reach checked=$expected")
-    }
-
     private fun click(label: String) {
         val target = control(label)
         assertTrue(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
@@ -108,22 +99,25 @@ class ArchiveSettingsDeviceTest {
         tap("Settings")
         assertSelected("Settings")
         click(instrumentation.targetContext.getString(com.artemis.ebookreader.R.string.settings_backup))
-        click("Reading data backup")
-        assertBookFiles(false)
-        tap("Book files")
-        assertBookFiles(true)
+        click("Create backup")
+        assertSelected("Full backup")
+        tap("Reading data only")
+        assertSelected("Reading data only")
         instrumentation.runOnMainSync {
             ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
                 .filterIsInstance<MainActivity>().single().recreate()
         }
         automation.waitForIdle(500, 5000)
-        assertBookFiles(true)
+        assertSelected("Reading data only")
         click("Show compression options")
         click("Maximum")
         // The summary also reads Maximum after selection. Check the radio row.
         assertSelected("Slower. Already compressed EPUBs and PDFs may shrink very little.")
         assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-        find("Reading data backup")
+        click("Create backup")
+        assertSelected("Full backup")
+        assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        find("Restore backup")
         assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
         find("Data & storage")
         find("Backup & restore")

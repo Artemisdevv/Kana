@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
@@ -93,8 +94,8 @@ internal enum class SettingsPage(
     Library(R.string.settings_library_preferences, R.string.settings_library_summary, R.drawable.ic_grid),
     Dictionary(R.string.dictionary_title, R.string.dictionary_settings_summary, R.drawable.ic_search),
     Backup(R.string.settings_backup, R.string.backup_summary, R.drawable.ic_settings_backup),
-    FullBackup(R.string.backup_config, R.string.backup_summary, R.drawable.ic_settings_backup),
-    DataBackup(R.string.backup_config, R.string.backup_summary, R.drawable.ic_settings_backup),
+    CreateBackup(R.string.backup_config, R.string.backup_summary, R.drawable.ic_settings_backup),
+    RestoreBackup(R.string.restore_config, R.string.backup_summary, R.drawable.ic_settings_backup),
     Storage(R.string.settings_storage, R.string.settings_storage_summary, R.drawable.ic_settings_storage),
     Updates(R.string.settings_updates_page, R.string.settings_updates_page_summary, R.drawable.ic_settings_updates),
     About(R.string.settings_about, R.string.settings_about_summary, R.drawable.ic_settings_info),
@@ -107,7 +108,7 @@ internal enum class SettingsPage(
     FontFamily(R.string.reader_font_family, R.string.reader_font_family_summary, R.drawable.ic_book);
 
     val parent: SettingsPage? get() = when (this) {
-        FullBackup, DataBackup -> Backup
+        CreateBackup, RestoreBackup -> Backup
         WhatsNew, Licenses -> About
         FontFamily -> Typography
         ReaderAppearance, Typography, Spacing, Behavior -> Reading
@@ -145,6 +146,10 @@ internal fun SettingsScreen(
         FontFamilySettingsPage(readerAppearance, scope, bottomPadding)
         return
     }
+    if (page == SettingsPage.CreateBackup || page == SettingsPage.RestoreBackup) {
+        ArchiveSettings(page, onOpenPage, onBackground, Modifier.navigationBarsPadding())
+        return
+    }
     SettingsColumn(bottomPadding) {
         when (page) {
             null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion, updateIndicator, if (importing) null else onScan)
@@ -158,7 +163,8 @@ internal fun SettingsScreen(
                 SettingsGroup(R.string.library_sorting) { LibrarySortingOptions(library) }
             }
             SettingsPage.Dictionary -> DictionarySettingsPage()
-            SettingsPage.Backup, SettingsPage.FullBackup, SettingsPage.DataBackup -> ArchiveSettings(page, onOpenPage, onBackground)
+            SettingsPage.Backup -> ArchiveOverview(onOpenPage, onBackground)
+            SettingsPage.CreateBackup, SettingsPage.RestoreBackup -> Unit
             SettingsPage.Storage -> StorageSettings(importing, onImportBook)
             SettingsPage.Updates -> UpdateSettingsPage(updates, onShowUpdate)
             SettingsPage.About -> ApplicationInfo(updates.installedVersion, onOpenPage)

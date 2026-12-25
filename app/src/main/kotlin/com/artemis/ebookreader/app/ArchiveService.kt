@@ -65,6 +65,10 @@ internal class Archives(private val app: EBookReaderApplication) {
         }
     }
 
+    fun discardPreview() {
+        if (panel.value is Panel.Preview) dismiss()
+    }
+
     fun dismiss() {
         if (running == null) {
             source = null
@@ -80,7 +84,7 @@ internal class Archives(private val app: EBookReaderApplication) {
         if (panel.value !== current) return
         val options = current.selection.options(current.info)
         if (current.reviewed != null && current.reviewed != options) return
-        start(Request(if (current.reviewed == null) Task.Review else Task.Restore, source ?: return, preview = current))
+        start(Request(if (current.needsConfirmation) Task.Review else Task.Restore, source ?: return, preview = current))
     }
 
     fun picked(cancelled: Boolean, uri: Uri?, export: ExportChoice? = null) {
@@ -231,9 +235,15 @@ internal class Archives(private val app: EBookReaderApplication) {
                 preliminary = { panel.update { (it as Panel.Running).copy(stage = "Preliminary check · verifying directory") } },
                 progress = progress)
             require(verified.verified && (options == null || options.confirmedManifest == verified.manifestHash))
-            return Panel.Preview(verified, old?.selection ?: Selection(verified.categories), old?.selection?.options(verified))
+            val filename = old?.filename ?: runCatching {
+                app.contentResolver.query(r.uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0)?.substringAfterLast('/')?.take(180) else null
+                }
+            }.getOrNull()
+            return Panel.Preview(verified, old?.selection ?: Selection(verified.categories),
+                old?.selection?.options(verified), filename)
         }
-        require(options != null && options == old.reviewed)
+        require(options != null && (!options.replace || options == old.reviewed))
         return when (val result = op.restore(input, options, progress)) {
             RestoreResult.Cancelled -> Panel.Result("Restore cancelled", "Your data is unchanged.")
             is RestoreResult.Success -> if (onboarding.step.value == SetupStep.Done) restored(result) else {

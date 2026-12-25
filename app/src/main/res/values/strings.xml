@@ -278,8 +278,9 @@
     <string name="backup_group">Backup</string>
     <string name="restore_group">Restore</string>
     <string name="backup_info">Information</string>
+    <string name="restore_config">Restore backup</string>
     <string name="backup_config">Create backup</string>
-    <string name="backup_categories">Include in backup</string>
+    <string name="backup_categories">Included in your backup</string>
     <string name="restore_categories">Restore categories</string>
     <string name="restore_mode">Restore mode</string>
     <string name="restore_verified">Verified backup</string>
