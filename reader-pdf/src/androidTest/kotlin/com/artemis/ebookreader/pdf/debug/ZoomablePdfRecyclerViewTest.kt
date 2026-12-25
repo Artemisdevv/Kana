@@ -21,8 +21,7 @@ class ZoomablePdfRecyclerViewTest {
         PdfReaderPreferences(InstrumentationRegistry.getInstrumentation().targetContext).apply {
             paginated = false
             fullscreen = false
-            // FitWidthSnapGestureTest exercises the detent separately.
-            snapToFitWidth = false
+            snapToFitWidth = true
         }
     }
 
@@ -30,6 +29,8 @@ class ZoomablePdfRecyclerViewTest {
     fun realMultiTouchPinchPreservesFocusAndSupportsPanAndDoubleTapReset() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        // FitWidthSnapGestureTest exercises the detent separately.
+        PdfReaderPreferences(context).snapToFitWidth = false
         val activity = instrumentation.startActivitySync(
             Intent(context, PdfReaderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as PdfReaderActivity
