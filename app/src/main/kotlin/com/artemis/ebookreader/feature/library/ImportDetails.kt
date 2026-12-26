@@ -17,6 +17,7 @@ internal enum class ImportGroup(val label: String) {
 
 internal enum class ImportIssue(val reason: String, val detail: String) {
     Protected("Protected book", "Kana cannot import DRM-protected books."),
+    PdfUnavailable("PDF skipped", "PDF support requires Android 8.0 or later."),
     Password("Password required", "This PDF requires a password."),
     Invalid("Invalid file", "The file could not be validated as a readable book."),
     Unsupported("Unsupported format", "This file type is not supported."),
@@ -41,6 +42,7 @@ internal fun Exception.importIssue(): ImportIssue {
         BookProblem.TooLarge -> ImportIssue.Limit
         BookProblem.Unreadable -> ImportIssue.Unreadable
         BookProblem.Missing -> ImportIssue.Missing
+        BookProblem.PdfUnavailable -> ImportIssue.PdfUnavailable
         BookProblem.PdfPassword -> ImportIssue.Password
         BookProblem.ContentLoss -> ImportIssue.ContentLoss
     }

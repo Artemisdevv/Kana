@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.feature.library
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.content.Context
 import androidx.core.content.ContextCompat
 import com.artemis.ebookreader.app.EBookReaderApplication
@@ -300,7 +301,7 @@ internal class FolderSession(private val app: EBookReaderApplication) {
                     // Session-only providers can still be scanned.
                 }
                 val known = repository.sourceHints()
-                val result = discover(DocumentsContract.getTreeDocumentId(uri), TreeChildren(resolver, uri), known) {
+                val result = discover(DocumentsContract.getTreeDocumentId(uri), TreeChildren(resolver, uri), known, PdfCapability.available) {
                     step.value = FolderStep.Scanning(it)
                 }
                 val selection = FolderSelection(result.books)

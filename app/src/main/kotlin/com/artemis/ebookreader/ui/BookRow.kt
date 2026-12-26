@@ -248,6 +248,7 @@ internal fun bookProblemMessage(problem: BookProblem): Int = when (problem) {
     BookProblem.TooLarge -> R.string.book_too_large
     BookProblem.Unreadable -> R.string.book_unreadable
     BookProblem.Missing -> R.string.book_missing
+    BookProblem.PdfUnavailable -> com.artemis.ebookreader.pdf.R.string.pdf_unavailable
     BookProblem.PdfCorrupt -> R.string.book_pdf_corrupt
     BookProblem.PdfPassword -> R.string.book_pdf_password
 }

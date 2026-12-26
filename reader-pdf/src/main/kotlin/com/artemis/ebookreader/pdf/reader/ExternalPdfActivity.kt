@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.pdf.reader
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -12,6 +13,10 @@ class ExternalPdfActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
+            if (!PdfCapability.available) {
+                Toast.makeText(this, com.artemis.ebookreader.pdf.R.string.pdf_unavailable, Toast.LENGTH_LONG).show()
+                return
+            }
             val uri = documentUri(intent)
             if (uri == null) {
                 showOpenError()

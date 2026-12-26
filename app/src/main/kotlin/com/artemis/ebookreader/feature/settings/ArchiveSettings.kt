@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.feature.settings
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.Manifest
 import android.content.Intent
 import android.app.Activity
@@ -85,7 +86,7 @@ internal fun ArchiveOverview(navigate: (SettingsPage) -> Unit, onBackground: () 
                 SettingsDivider()
                 Item("Restore backup", "Choose a Kana backup") { navigate(SettingsPage.RestoreBackup) }
             }
-            DetachedPdfs(app)
+            if (PdfCapability.available) DetachedPdfs(app)
             SettingsGroup(R.string.backup_info) {
                 Item("Last successful backup", if (last == 0L) "Never" else stamp(last))
                 Item("Local and offline", "Kana saves to the destination you choose. Your storage provider may sync files.")
@@ -347,6 +348,7 @@ private fun RestorationOptions(controller: Archives, current: Panel.Preview) {
         }
         for ((key, label) in optional) {
             val group = if (key == "external_history") Category.READER else Category.SETTINGS
+            if (key == "external_history" && !PdfCapability.available) continue
             if (group in categories && key in info.choices) Item(label,
                 if (key in info.enabledChoices) "Allow the backup to turn this on" else "Allow the backup to turn this off",
                 key in selection.opt) {

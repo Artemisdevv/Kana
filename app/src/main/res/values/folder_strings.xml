@@ -10,8 +10,9 @@
     <string name="folder_change">Change folder</string>
     <string name="folder_recent">Scan again</string>
     <string name="folder_intro">Choose a folder to search it and its subfolders. You can review the books before importing.</string>
-    <string name="folder_formats">EPUB, PDF, FB2, FB2.ZIP, MOBI and AZW3</string>
+    <string name="folder_formats">EPUB, FB2, FB2.ZIP, MOBI and AZW3</string>
     <string name="folder_error">Cannot read this folder. Check storage and select the folder again to renew access.</string>
+    <string name="folder_pdf_skipped">PDFs skipped (%1$d). PDF support requires Android 8.0 or later.</string>
     <string name="folder_empty">No supported books found</string>
     <string name="folder_internal">Internal storage</string>
     <string name="folder_select_title">Select books</string>

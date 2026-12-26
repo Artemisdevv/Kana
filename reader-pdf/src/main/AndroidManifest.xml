@@ -3,6 +3,7 @@
         <service
             android:name=".isolation.PdfParsingService"
             android:exported="false"
+            android:enabled="@bool/pdf_available"
             android:isolatedProcess="true"
             android:useAppZygote="true"
             android:process=":pdf_parser" />

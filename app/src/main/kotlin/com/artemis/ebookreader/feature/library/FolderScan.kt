@@ -256,6 +256,7 @@ private fun Counts(counts: ScanCounts) {
         style = MaterialTheme.typography.titleMedium)
     Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (counts.skippedPdfs > 0) Text(stringResource(R.string.folder_pdf_skipped, counts.skippedPdfs))
     if (counts.limited) Text(stringResource(R.string.folder_limit), color = MaterialTheme.colorScheme.error)
 }
 

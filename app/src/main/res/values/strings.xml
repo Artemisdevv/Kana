@@ -216,7 +216,7 @@
     <string name="book_imported">Book added to Library</string>
     <string name="book_duplicate">This book is already in your Library</string>
     <string name="book_relinked">Book file restored</string>
-    <string name="book_unsupported">Choose an EPUB, FB2, FB2.ZIP, MOBI, AZW3 or PDF file.</string>
+    <string name="book_unsupported">Choose an EPUB, FB2, FB2.ZIP, MOBI or AZW3 file.</string>
     <string name="book_pdf_corrupt">This PDF could not be read. Try importing another copy.</string>
     <string name="book_pdf_password">This PDF requires a password. Import an unlocked copy.</string>
     <string name="library_pdf_page_count">Pages</string>

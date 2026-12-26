@@ -1,0 +1,4 @@
+<resources>
+    <bool name="pdf_available">false</bool>
+    <string name="pdf_unavailable">PDF reading and import require Android 8.0 or later.</string>
+</resources>

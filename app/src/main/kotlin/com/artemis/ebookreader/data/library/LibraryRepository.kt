@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.data.library
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.content.Context
 import com.artemis.ebookreader.BuildConfig
 import com.artemis.ebookreader.data.backup.RestoreOperation
@@ -208,9 +209,14 @@ internal class LibraryRepository(
                     if (asset.state != Present) continue
                     val file = File(journal.root, asset.sha256)
                     if (asset.format == "pdf") {
-                        val info = PdfiumDocumentOpener().inspect(context, file) { it.recycle() }
-                        val pages = booksByDigest.getValue(asset.sha256).pdfPageCount
-                        require(pages == null || pages == info.pageCount)
+                        if (PdfCapability.available) {
+                            val info = PdfiumDocumentOpener().inspect(context, file) { it.recycle() }
+                            val pages = booksByDigest.getValue(asset.sha256).pdfPageCount
+                            require(pages == null || pages == info.pageCount)
+                        } else {
+                            // Preserve verified archive payloads as unreadable books until PDFium is available.
+                            require(file.hasPdfHeader())
+                        }
                     } else {
                         validateRestoreEpub(file, check)
                         engine.open(file, "book.epub").use { publication ->
@@ -901,6 +907,9 @@ internal class LibraryRepository(
         onConversion: (Boolean) -> Unit = {}, source: () -> InputStream,
     ): ImportedBookResult =
         withContext(Dispatchers.IO) {
+            if (!PdfCapability.available && (requirePdf || pdfHint || sourceName?.endsWith(".pdf", true) == true)) {
+                throw BookFailure(BookProblem.PdfUnavailable)
+            }
             recover()
             val temporary = fileGate.withLock {
                 if (!staging.isDirectory && !staging.mkdirs()) throw IOException("Could not create import staging directory")
@@ -931,6 +940,7 @@ internal class LibraryRepository(
                     val format = if (requirePdf || (!temporary.hasZipHeader() &&
                         (temporary.hasPdfHeader() || pdfHint || sourceName?.endsWith(".pdf", ignoreCase = true) == true))
                     ) BookFormat.Pdf else BookFormat.Epub
+                    if (format == BookFormat.Pdf && !PdfCapability.available) throw BookFailure(BookProblem.PdfUnavailable)
                     val existing = dao.bookByDigest(copied.sha256)
                     val asset = existing?.let { dao.file(copied.sha256) }
                     if (asset != null && asset.format != format.extension) throw BookFailure(BookProblem.Unsupported)
@@ -1235,6 +1245,7 @@ internal class LibraryRepository(
         dao.book(bookId)?.let { dao.file(it.assetSha256)?.format }?.let(BookFormat::fromStorage)
 
     suspend fun importedPdf(bookId: String): Pair<Uri, String> = withContext(Dispatchers.IO) {
+        if (!PdfCapability.available) throw BookFailure(BookProblem.PdfUnavailable)
         recover()
         fileGate.withLock {
             val book = dao.book(bookId) ?: throw BookFailure(BookProblem.Missing)

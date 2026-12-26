@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.pdf.reader
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.graphics.Color
 import androidx.compose.foundation.clickable
 import android.app.ActivityManager
@@ -261,6 +262,12 @@ class PdfReaderActivity : ComponentActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (!PdfCapability.available) {
+            super.onCreate(null)
+            Toast.makeText(this, com.artemis.ebookreader.pdf.R.string.pdf_unavailable, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         externalDocument = intent.action == Intent.ACTION_VIEW
@@ -407,6 +414,7 @@ class PdfReaderActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!::coordinator.isInitialized) return
         // Android can bring the task for this same data URI back with a fresh grant.
         val uri = sourceUri(intent) ?: return
         if (!externalDocument || uri != sourceUri(this.intent)) return
@@ -1452,6 +1460,7 @@ class PdfReaderActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (!::coordinator.isInitialized) return super.onDestroy()
         main.removeCallbacks(searchDebounce)
         coordinator.cancelSearch()
         cancelAnchorRestore()
@@ -1466,6 +1475,7 @@ class PdfReaderActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (!::coordinator.isInitialized) return super.onStop()
         main.removeCallbacks(saveCheckpoint)
         checkpointScheduled = false
         persistCheckpoint()
@@ -1491,6 +1501,7 @@ class PdfReaderActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (!::coordinator.isInitialized) return
         updateKeepAwakeFlag()
         snapToFitWidth = pdfPreferences.snapToFitWidth
         pages.snapToFitWidth = snapToFitWidth
@@ -1594,6 +1605,7 @@ class PdfReaderActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        if (!::coordinator.isInitialized) return
         outState.putString(EXTRA_BOOK_ID, bookId)
         outState.putString(STATE_SESSION, sessionKey(readingSession as? GuardedPdfSession))
         outState.putParcelable(STATE_URI, currentUri)

@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.data.backup
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import com.artemis.ebookreader.data.backup.ProcessDeathInjector
 import com.artemis.ebookreader.data.library.BackupRows
 import com.artemis.ebookreader.data.library.Book
@@ -299,7 +300,7 @@ internal class RestoreOperation(
             if (missingOriginals + missingPublications > 0) add("Some files were missing during export.")
             if (Category.HISTORY in options.categories && rows.external.isNotEmpty()) {
                 val unknown = rows.external.count { it.contentIdentity == null }
-                if (unknown < rows.external.size) add("Choose matching external PDFs in Backup & restore to reconnect saved positions.")
+                if (PdfCapability.available && unknown < rows.external.size) add("Choose matching external PDFs in Backup & restore to reconnect saved positions.")
                 if (unknown > 0) add("$unknown external PDFs lack fingerprints. Their saved positions will remain separate.")
             }
             if (b.unsupportedKeys().isNotEmpty())

@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.app
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.widget.Toast
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -202,7 +203,7 @@ private fun SetupPage(
                 Text(title, Modifier.semantics { heading() }, style = type.headlineLarge, fontWeight = FontWeight.SemiBold)
                 Text(description, style = type.bodyLarge, color = colors.onSurfaceVariant)
                 if (page == SetupStep.Welcome) {
-                    Text("EPUB, PDF, MOBI, AZW3 and FB2.", style = type.bodyLarge, color = colors.onSurfaceVariant)
+                    Text(if (PdfCapability.available) "EPUB, PDF, MOBI, AZW3 and FB2." else "EPUB, MOBI, AZW3 and FB2.", style = type.bodyLarge, color = colors.onSurfaceVariant)
                     Text("No accounts. No ads. Just reading.", Modifier.padding(top = 8.dp),
                         style = type.bodyLarge, fontWeight = FontWeight.Medium)
                 }

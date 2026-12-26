@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.pdf.isolation
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -25,6 +26,7 @@ internal class PdfParserConnection(private val context: Context, private val sig
     val stopped get() = lifetime.stopped() || signal.isCanceled
 
     fun connect() {
+        PdfCapability.requireAvailable()
         check(Looper.myLooper() != Looper.getMainLooper())
         signal.throwIfCanceled()
         val intent = Intent(context, PdfParsingService::class.java)

@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.app
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -134,7 +135,10 @@ class MainActivity : ComponentActivity() {
                         ) { onShowUpdate ->
                             ReaderShell(
                                 library, app.readerAppearance, app.appAppearance, app.updates, onShowUpdate,
-                                onOpenExternalPdf = { startActivity(ExternalPdfActivity.historyIntent(this@MainActivity, it)) },
+                                onOpenExternalPdf = {
+                                    if (PdfCapability.available) startActivity(ExternalPdfActivity.historyIntent(this@MainActivity, it))
+                                    else showPdfUnavailable()
+                                },
                                 onRemoveExternalPdf = app::removeExternalPdfReading,
                                 onOpen = ::openLibraryBook,
                             )
@@ -145,10 +149,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun showPdfUnavailable() {
+        Toast.makeText(this, com.artemis.ebookreader.pdf.R.string.pdf_unavailable, Toast.LENGTH_LONG).show()
+    }
+
     private fun openLibraryBook(bookId: String) {
         lifecycleScope.launch {
             try {
                 if (app.library.formatOf(bookId) == BookFormat.Pdf) {
+                    if (!PdfCapability.available) return@launch showPdfUnavailable()
                     val (uri, title) = app.library.importedPdf(bookId)
                     startActivity(PdfReaderActivity.libraryIntent(this@MainActivity, bookId, uri, title))
                 } else {

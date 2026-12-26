@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.feature.settings
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -154,7 +155,7 @@ internal fun SettingsScreen(
         when (page) {
             null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion, updateIndicator, if (importing) null else onScan)
             SettingsPage.Appearance -> ApplicationAppearance(appAppearance, scope)
-            SettingsPage.Pdf -> PdfPreferences()
+            SettingsPage.Pdf -> if (PdfCapability.available) PdfPreferences() else Text(stringResource(com.artemis.ebookreader.pdf.R.string.pdf_unavailable))
             SettingsPage.Library -> {
                 SettingsGroup(R.string.library_layout) {
                     LibraryLayoutOptions(libraryLayout, library::setViewMode, library::setGridColumns, showDividers = true, wide = wide)
@@ -243,6 +244,7 @@ private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPa
     SettingsBrand(version)
     SettingsPageGroup(R.string.settings_preferences_group,
         listOf(SettingsPage.Appearance, SettingsPage.Reading, SettingsPage.Pdf, SettingsPage.Library)
+            .filter { it != SettingsPage.Pdf || PdfCapability.available }
             .map { it.entry(onOpenPage) }, selectedPage)
     SettingsPageGroup(R.string.settings_data_group, listOf(
         SettingsPage.Storage.entry(onOpenPage),

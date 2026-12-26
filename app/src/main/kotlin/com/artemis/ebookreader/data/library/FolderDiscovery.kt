@@ -19,7 +19,7 @@ internal data class FolderBook(
 
 internal data class ScanCounts(
     val directories: Int = 0, val found: Int = 0, val skipped: Int = 0,
-    val inaccessible: Int = 0, val limited: Boolean = false,
+    val inaccessible: Int = 0, val limited: Boolean = false, val skippedPdfs: Int = 0,
 )
 
 internal data class Discovery(val books: List<FolderBook>, val counts: ScanCounts)
@@ -33,6 +33,7 @@ internal suspend fun discover(
     root: String,
     children: Children,
     known: Set<Pair<String, Long>> = emptySet(),
+    pdfAvailable: Boolean = true,
     progress: (ScanCounts) -> Unit = {},
 ): Discovery {
     val context = coroutineContext
@@ -42,11 +43,12 @@ internal suspend fun discover(
     val books = mutableListOf<FolderBook>()
     var directories = 0
     var skipped = 0
+    var skippedPdfs = 0
     var inaccessible = 0
     var limited = false
     var rows = 0
     var characters = 0
-    fun counts() = ScanCounts(directories, books.size, skipped, inaccessible, limited)
+    fun counts() = ScanCounts(directories, books.size, skipped, inaccessible, limited, skippedPdfs)
     while (pending.isNotEmpty() && !limited) {
         context.ensureActive()
         val (parent, path) = pending.removeFirst()
@@ -65,7 +67,9 @@ internal suspend fun discover(
                 }
                 val format = if (name.endsWith(".fb2.zip", true)) "fb2.zip"
                     else name.substringAfterLast('.', "").lowercase()
-                if (!directory && BookFormat.fromStorage(format) == null) {
+                if (!directory && format == BookFormat.Pdf.extension && !pdfAvailable) {
+                    skippedPdfs++
+                } else if (!directory && BookFormat.fromStorage(format) == null) {
                     skipped++
                 } else if (id in seen) {
                     skipped++

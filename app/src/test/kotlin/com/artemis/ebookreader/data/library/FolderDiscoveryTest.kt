@@ -6,6 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FolderDiscoveryTest {
+    @Test fun disabledPdfDiscoveryCountsSkippedFilesWithoutHidingOtherBooks() = runBlocking {
+        val children = Children { _, visit ->
+            visit("1", "book.PDF", false, 12)
+            visit("2", "book.epub", false, 34)
+        }
+        val scan = discover("root", children, pdfAvailable = false)
+        assertEquals(listOf("epub"), scan.books.map { it.format })
+        assertEquals(1, scan.counts.skippedPdfs)
+        assertEquals(2, discover("root", children, pdfAvailable = true).books.size)
+    }
+
     @Test fun refreshUsesOnlyTheLastAuthorizedDiscoveryTree() {
         val recent = setOf("older", "selected")
         val grants = listOf("unrelated", "selected", "older")

@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.feature.settings
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -22,24 +23,24 @@ import com.artemis.ebookreader.data.update.InstalledReleases
 import kotlinx.coroutines.launch
 
 // Bundled summaries of CHANGELOG.md. Never show a newer download offer here.
-internal fun releaseNotes(version: String): List<Pair<String, String>> = when (version) {
-    "2.0.0" -> listOf(
-        "New formats" to "Read DRM-free FB2, FB2.ZIP, MOBI and AZW3 books alongside EPUBs and PDFs.",
-        "Backup and restore" to "Back up books, reading progress, bookmarks, highlights and preferences. Choose what to restore or reconnect missing external PDFs.",
-        "PDF reader" to "Isolated PDF processing improves crash recovery, scrolling, zooming and reading position preservation.",
+internal fun releaseNotes(version: String, pdfAvailable: Boolean = true): List<Pair<String, String>> = when (version) {
+    "2.0.0" -> listOfNotNull(
+        "New formats" to "Read DRM-free FB2, FB2.ZIP, MOBI and AZW3 books alongside EPUBs${if (pdfAvailable) " and PDFs" else ""}.",
+        "Backup and restore" to "Back up books, reading progress, bookmarks, highlights and preferences. Choose what to restore${if (pdfAvailable) " or reconnect missing external PDFs" else ""}.",
+        if (pdfAvailable) "PDF reader" to "Isolated PDF processing improves crash recovery, scrolling, zooming and reading position preservation." else null,
         "Performance and reliability" to "A smaller download retains bundled fonts and dictionaries. Imports and conversion are more reliable.",
     )
     // Development fixture. Replace with approved summaries at release time.
     "2.1.0" -> listOf(
         "Library" to "Discover books in a folder, review your selection and import multiple books together.",
-        "Reading" to "Find ebook preferences by category. Short single-page PDFs are centered vertically.",
+        "Reading" to "Find ebook preferences by category.${if (pdfAvailable) " Short single-page PDFs are centered vertically." else ""}",
     )
     else -> emptyList()
 }
 
 @Composable
 internal fun InstalledNotes(version: String) {
-    val notes = releaseNotes(version)
+    val notes = releaseNotes(version, PdfCapability.available)
     if (notes.isEmpty()) Text(stringResource(R.string.update_no_notes))
     for ((section, text) in notes) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),

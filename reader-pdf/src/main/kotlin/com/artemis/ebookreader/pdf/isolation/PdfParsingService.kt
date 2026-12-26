@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.pdf.isolation
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.app.Service
 import android.content.Intent
 import android.os.Binder
@@ -37,6 +38,7 @@ open class PdfParsingService : Service() {
     }
 
     override fun onBind(intent: Intent): IBinder {
+        check(PdfCapability.available)
         check(Process.myUid() != applicationInfo.uid)
         return endpoint
     }

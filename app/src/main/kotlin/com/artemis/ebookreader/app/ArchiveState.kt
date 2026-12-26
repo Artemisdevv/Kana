@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.app
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import com.artemis.ebookreader.data.backup.*
 import java.text.DateFormat
 import java.util.Date
@@ -83,7 +84,7 @@ internal fun restored(result: RestoreResult.Success): Panel.Result {
         if (result.cleanupPending) add("Restart Kana to finish cleanup.")
         if (result.recovery == Recovery.COMPLETED) add("An earlier restore was recovered.")
         if (p.awaiting > 0) add("${p.awaiting} books need reimport.")
-        if (p.externalReferences > 0) add("Review external PDF positions in Backup & restore. Only matching fingerprints can be linked.")
+        if (PdfCapability.available && p.externalReferences > 0) add("Review external PDF positions in Backup & restore. Only matching fingerprints can be linked.")
         if (c.unresolved > 0 || c.skipped > 0 || p.conflicts.isNotEmpty()) add("Some data was skipped, preserved separately or merged with local changes.")
         addAll(p.warnings.filter { it.startsWith("Unsupported") || it.startsWith("Some files") })
     }
