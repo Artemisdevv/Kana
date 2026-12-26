@@ -25,10 +25,10 @@ See the [changelog](CHANGELOG.md) for release notes.
 
 ### Android compatibility
 
-**Kana v2.0.0** requires Android 7.0 (API 24) or later. PDFs cannot open on Android 7.0 or 7.1 because the bundled native PDF engine requires system functions introduced in Android 8.0.
+**Kana v2.0.0** requires Android 7.0 (API 24) or later. EPUB reading and other app features work on Android 7.0 and 7.1, but PDF viewing is affected on those versions in releases starting with v1.3.0: the bundled native PDF engine requires system functions introduced in Android 8.0, so PDFs cannot open on Android 7.0 or 7.1.
 
 > [!IMPORTANT]
-> **Starting with Kana v2.1.0, the minimum will be Android 8.0 (API 26).** Support for Android 7.0 and 7.1 will end. Older Kana releases will remain available on [GitHub Releases](https://github.com/Artemisdevv/Kana/releases), but the PDF limitation on Android 7 still applies to v2.0.0.
+> **Starting with Kana v2.1.0, the minimum will be Android 8.0 (API 26).** Support for Android 7.0 and 7.1 will end. Older Kana releases will remain available on [GitHub Releases](https://github.com/Artemisdevv/Kana/releases), but the PDF limitation on Android 7 still applies to releases starting with v1.3.0.
 
 ### Updating from Kana v1.2.0 or v1.2.1
 
