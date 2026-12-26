@@ -61,6 +61,23 @@ class PdfParserProtocolTest {
         invalid { Wire.tile(512, 256, 0, 257, 1) }
     }
 
+    @Test fun pageDimensionsAreBoundToTheRequestedGeometry() {
+        val size = Wire.size(612f, 792f)
+        val height = size.heightAt(306)
+        assertEquals(396, height)
+        for (h in 395..397) Wire.pixelHeader(frame(306, h, 306 * h * 4), 306, height, 1)
+        invalid { Wire.pixelHeader(frame(306, 398, 306 * 398 * 4), 306, height, 1) }
+        invalid { Wire.pixelHeader(frame(306, 32768, 306 * 32768 * 4), 306, height, 1) }
+        invalid { Wire.pixelHeader(frame(307, 396, 307 * 396 * 4), 306, height, 1) }
+        invalid { Wire.pixelHeader(frame(306, 397, 306 * 397 * 4), 306, height) }
+        assertEquals(396 to 512, size.thumbnail())
+        invalid { Wire.size(1f, 1024f).heightAt(Int.MAX_VALUE) }
+        val narrow = Wire.size(1f, 1024f)
+        assertEquals(0x00ffffff, narrow.layoutHeight(Int.MAX_VALUE))
+        val width = narrow.fitWidth(1080, 8 * 1024 * 1024)
+        assertTrue(Wire.bytes(width, narrow.heightAt(width)) <= 8 * 1024 * 1024)
+    }
+
     @Test fun malformedPixelStream() {
         invalid { Wire.pixelHeader(frame(2, 2, 15), 2, 2) }
         invalid { Wire.pixelHeader(frame(2, 2, 16), 2, 3) }

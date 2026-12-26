@@ -157,6 +157,58 @@ class PdfIsolationTest {
         override fun unbindService(conn: ServiceConnection) = baseContext.unbindService(bridge)
     }
 
+    @Test fun blockedSubmissionInvalidatesAndUnbindsWithoutClose() {
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val disconnected = CountDownLatch(1)
+        val lost = CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val binder = object : Binder() {
+            override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                calls.incrementAndGet()
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                return true
+            }
+        }
+        val host = object : ContextWrapper(context) {
+            override fun bindIsolatedService(
+                service: Intent, flags: Int, instanceName: String, executor: Executor, conn: ServiceConnection,
+            ): Boolean {
+                conn.onServiceConnected(requireNotNull(service.component), binder)
+                return true
+            }
+
+            override fun unbindService(conn: ServiceConnection) {
+                disconnected.countDown()
+            }
+        }
+        val connection = PdfParserConnection(host, CancellationSignal())
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            connection.lifetime.watch { lost.countDown() }
+            val result = worker.submit {
+                connection.connect()
+                assertThrows(ParserLost::class.java) {
+                    connection.deadline(500) { connection.send(Wire.OPEN) {} }
+                }
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(disconnected.await(2, TimeUnit.SECONDS))
+            assertTrue(lost.await(2, TimeUnit.SECONDS))
+            assertTrue(connection.stopped)
+            assertFalse(result.isDone)
+            assertEquals(1, calls.get())
+            release.countDown()
+            result.get(2, TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            connection.close()
+            worker.shutdownNow()
+        }
+    }
+
     @Test fun isolatedCapabilitiesDeathAndReopen() {
         val file = File.createTempFile("probe", ".pdf", context.cacheDir)
         val secrets = listOf(File(context.filesDir, "parser-sentinel"), File(context.cacheDir, "parser-unrelated"))

@@ -9,6 +9,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PdfAvailabilityTest {
+    @Test fun unsupportedDeviceRejectsDirectOpenBeforeNativeInitialization() {
+        org.junit.Assume.assumeFalse(PdfCapability.available)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val mappings = PdfClientMappings()
+        val error = org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+            com.artemis.ebookreader.pdf.PdfiumDocumentOpener().open(context, Uri.parse("file:///missing.pdf"))
+        }
+        org.junit.Assert.assertTrue(error.message.orEmpty().contains("Android 8.0"))
+        mappings.verify()
+    }
+
     @Test fun pdfChooserMatchesDeviceSupport() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val supported = Build.VERSION.SDK_INT >= 26

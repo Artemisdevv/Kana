@@ -1,3 +1,4 @@
 <resources>
     <bool name="pdf_available">true</bool>
+    <bool name="pdf_legacy_parser">true</bool>
 </resources>

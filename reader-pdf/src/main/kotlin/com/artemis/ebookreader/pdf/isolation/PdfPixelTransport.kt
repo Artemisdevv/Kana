@@ -122,8 +122,10 @@ internal fun DataOutputStream.pixels(bitmap: Bitmap, slot: PdfPixelSlot?) {
     }
 }
 
-internal fun DataInputStream.pixels(width: Int, height: Int, slot: PdfPixelSlot? = null): Bitmap {
-    val (w, h) = Wire.pixelHeader(this, width, height)
+internal fun DataInputStream.pixels(
+    width: Int, height: Int, slot: PdfPixelSlot? = null, tolerance: Int = 0,
+): Bitmap {
+    val (w, h) = Wire.pixelHeader(this, width, height, tolerance)
     val shared = Wire.shared(readInt(), slot != null, Wire.bytes(w, h))
     val bitmap = allocatePixels(w, h)
     try {

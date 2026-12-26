@@ -17,7 +17,23 @@ internal interface PdfPixelSlot : Closeable {
     fun copyInto(bitmap: Bitmap)
 
     companion object {
-        fun create(): PdfPixelSlot? = if (Build.VERSION.SDK_INT >= 27) SharedPixels.create() else null
+        fun create(): PdfPixelSlot? {
+            if (Build.VERSION.SDK_INT < 27) return null
+            val reservation = HostPixels.reserve(Wire.SLOT_BYTES, optional = true) ?: return null
+            try {
+                val pixels = SharedPixels.create()
+                if (pixels != null) return object : PdfPixelSlot by pixels {
+                    override fun close() {
+                        try { pixels.close() } finally { reservation.close() }
+                    }
+                }
+            } catch (error: Throwable) {
+                reservation.close()
+                throw error
+            }
+            reservation.close()
+            return null
+        }
 
         fun receive(parcel: Parcel): PdfPixelSlot {
             require(Build.VERSION.SDK_INT >= 27)

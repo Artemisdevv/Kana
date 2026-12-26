@@ -7,6 +7,24 @@
             android:isolatedProcess="true"
             android:useAppZygote="true"
             android:process=":pdf_parser" />
+        <service
+            android:name=".isolation.LegacyParser2"
+            android:exported="false"
+            android:enabled="@bool/pdf_legacy_parser"
+            android:isolatedProcess="true"
+            android:process=":pdf_parser_2" />
+        <service
+            android:name=".isolation.LegacyParser3"
+            android:exported="false"
+            android:enabled="@bool/pdf_legacy_parser"
+            android:isolatedProcess="true"
+            android:process=":pdf_parser_3" />
+        <service
+            android:name=".isolation.LegacyParser4"
+            android:exported="false"
+            android:enabled="@bool/pdf_legacy_parser"
+            android:isolatedProcess="true"
+            android:process=":pdf_parser_4" />
         <activity
             android:name=".reader.PdfReaderActivity"
             android:exported="false"

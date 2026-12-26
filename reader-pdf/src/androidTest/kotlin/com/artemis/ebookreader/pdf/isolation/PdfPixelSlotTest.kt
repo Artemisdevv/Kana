@@ -20,6 +20,7 @@ class PdfPixelSlotTest {
         for (x in 0 until input.width) for (y in 0 until input.height) {
             input.setPixel(x, y, Color.argb((x+y)%256, x%256, y, 131))
         }
+        HostPixels.initialize(runner.targetContext)
         requireNotNull(PdfPixelSlot.create()).use { client ->
             val parcel = Parcel.obtain()
             try {
@@ -99,7 +100,7 @@ class PdfPixelSlotTest {
         try {
             open(text, cancellation).use { a ->
                 open(scan, CancellationSignal()).use { b ->
-                    if (Build.VERSION.SDK_INT >= 29) assertNotEquals(a.parserUid, b.parserUid)
+                    assertNotEquals(a.parserUid, b.parserUid)
                     val left = a.renderPage(0, 513)
                     val right = b.renderPage(0, 513)
                     assertFalse(left.sameAs(right))

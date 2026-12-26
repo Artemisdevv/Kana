@@ -1,6 +1,7 @@
 package com.artemis.ebookreader.pdf.reader
 
 import com.artemis.ebookreader.pdf.PdfCapability
+import com.artemis.ebookreader.pdf.isolation.layoutHeight
 import android.graphics.Color
 import androidx.compose.foundation.clickable
 import android.app.ActivityManager
@@ -168,6 +169,7 @@ class PdfReaderActivity : ComponentActivity() {
     private var externalDocument = false
     private var needsReopen = false
     private var retryParser by mutableStateOf(false)
+    private var parserFailures = 0
     private var stoppedAnchor: ReadingAnchor? = null
     private var resolvedTitle: String? = null
     private var lastBoundsPage = RecyclerView.NO_POSITION
@@ -270,6 +272,7 @@ class PdfReaderActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        parserFailures = savedInstanceState?.getInt(STATE_FAILURES)?.coerceIn(0, 3) ?: 0
         externalDocument = intent.action == Intent.ACTION_VIEW
         bookId = savedInstanceState?.getString(EXTRA_BOOK_ID) ?: intent.getStringExtra(EXTRA_BOOK_ID)
         val paginated = savedInstanceState?.getBoolean(STATE_PAGINATED) ?: pdfPreferences.paginated
@@ -361,6 +364,14 @@ class PdfReaderActivity : ComponentActivity() {
                     ReadingAnchor(it.page, it.x, it.y, it.zoom)
                 }
                 lifecycle.withStarted {
+                    if (parserFailures >= 3) {
+                        currentUri = uri
+                        stoppedAnchor = anchor
+                        resolvedTitle = savedInstanceState?.getString(STATE_TITLE)
+                        retryParser = true
+                        readerStatus = "PDF reader stopped repeatedly. Tap to retry."
+                        return@withStarted
+                    }
                     openDocument(
                         uri, anchor, searchQuery,
                         savedInstanceState?.getString(STATE_TITLE) ?: intent.getStringExtra(EXTRA_TITLE),
@@ -419,7 +430,7 @@ class PdfReaderActivity : ComponentActivity() {
         val uri = sourceUri(intent) ?: return
         if (!externalDocument || uri != sourceUri(this.intent)) return
         setIntent(intent)
-        if (!needsReopen && !hasPages && readerStatus != "Opening PDF...") {
+        if (!needsReopen && !hasPages && !retryParser && readerStatus != "Opening PDF...") {
             openDocument(currentUri ?: uri, stoppedAnchor, searchQuery, resolvedTitle)
         }
     }
@@ -809,7 +820,7 @@ class PdfReaderActivity : ComponentActivity() {
                         if (scale == 1f) {
                             pages.scrollBy(0, child.top - pages.paddingTop)
                         } else {
-                            val pageTop = pages.paddingTop + pageSizes.take(page).sumOf { pageHeight(it) + dp(10) }
+                            val pageTop = pages.paddingTop + pageSizes.take(page).sumOf { pageHeight(it).toLong() + dp(10) }
                             val destination = continuousPageScrollStart(
                                 pageTop = pageTop.toFloat(),
                                 topPadding = pages.paddingTop.toFloat(),
@@ -884,7 +895,7 @@ class PdfReaderActivity : ComponentActivity() {
         val manager = layoutManager
         val page = anchor.page.coerceIn(pageSizes.indices)
         val pageTop = if (pages.isPaginatedMode) 0f else
-            pages.paddingTop.toFloat() + pageSizes.take(page).sumOf { pageHeight(it) + dp(10) }.toFloat()
+            pages.paddingTop.toFloat() + pageSizes.take(page).sumOf { pageHeight(it).toLong() + dp(10) }.toFloat()
         // Top-aligned, boundary-clamped scroll position keeps nearby pages attached for rendering.
         val scrollDestination = if (pages.isPaginatedMode) 0f else continuousPageScrollStart(
             pageTop = pageTop,
@@ -957,8 +968,14 @@ class PdfReaderActivity : ComponentActivity() {
         adapter.clearAttached()
         adapter.submit(emptyList())
         sharpPlans.clear()
+        showParserFailure()
+    }
+
+    private fun showParserFailure() {
         retryParser = true
-        readerStatus = "PDF reader stopped. Tap to reopen."
+        parserFailures = (parserFailures + 1).coerceAtMost(3)
+        readerStatus = if (parserFailures >= 3) "PDF reader stopped repeatedly. Tap to retry."
+            else "PDF reader stopped. Tap to reopen."
     }
 
     private fun openDocument(
@@ -1029,6 +1046,9 @@ class PdfReaderActivity : ComponentActivity() {
                 cancelAnchorRestore()
                 if (error is PasswordRequiredPdf) {
                     readerStatus = "This PDF requires a password. Open an unlocked copy."
+                } else if (error is com.artemis.ebookreader.pdf.isolation.ParserLost) {
+                    stoppedAnchor = savedAnchor
+                    showParserFailure()
                 } else if (externalDocument) {
                     stoppedAnchor = savedAnchor
                     readerStatus = "Kana couldn't open this PDF. It may be unreadable, unsupported, or no longer available. Try opening it again from its source."
@@ -1342,7 +1362,7 @@ class PdfReaderActivity : ComponentActivity() {
             if (localRight <= localLeft || localBottom <= localTop) continue
 
             val targetWidth = (renderWidth * renderScale).roundToInt().coerceAtLeast(renderWidth)
-            val targetHeight = (targetWidth * size.heightPoints / size.widthPoints).toInt().coerceAtLeast(1)
+            val targetHeight = size.layoutHeight(targetWidth)
             val fullBytes = targetWidth.toLong() * targetHeight * 4
             if (fullBytes <= FULL_PAGE_UPGRADE_LIMIT_BYTES && targetWidth <= MAX_FULL_PAGE_WIDTH) {
                 val request = PdfRenderCoordinator.RenderRequest(page, targetWidth)
@@ -1451,9 +1471,7 @@ class PdfReaderActivity : ComponentActivity() {
             return
         }
         val rowsHeight = pageSizes.fold(0f) { total, size ->
-            val pageHeight = if (renderWidth > 0 && size.widthPoints > 0f)
-                (renderWidth * size.heightPoints / size.widthPoints).toInt().coerceAtLeast(1)
-            else 0
+            val pageHeight = if (renderWidth > 0) pageHeight(size) else 0
             total + pageHeight + dp(10)
         }
         pages.documentContentHeight = rowsHeight + pages.paddingTop + pages.paddingBottom
@@ -1507,7 +1525,10 @@ class PdfReaderActivity : ComponentActivity() {
         pages.snapToFitWidth = snapToFitWidth
         if (needsReopen) {
             needsReopen = false
-            currentUri?.let { openDocument(it, stoppedAnchor, searchQuery, resolvedTitle) }
+            if (parserFailures >= 3) {
+                retryParser = true
+                readerStatus = "PDF reader stopped repeatedly. Tap to retry."
+            } else currentUri?.let { openDocument(it, stoppedAnchor, searchQuery, resolvedTitle) }
         }
     }
 
@@ -1608,6 +1629,7 @@ class PdfReaderActivity : ComponentActivity() {
         if (!::coordinator.isInitialized) return
         outState.putString(EXTRA_BOOK_ID, bookId)
         outState.putString(STATE_SESSION, sessionKey(readingSession as? GuardedPdfSession))
+        outState.putInt(STATE_FAILURES, parserFailures)
         outState.putParcelable(STATE_URI, currentUri)
         outState.putString(STATE_TITLE, resolvedTitle)
         outState.putString(STATE_QUERY, searchQuery)
@@ -1735,7 +1757,7 @@ class PdfReaderActivity : ComponentActivity() {
     }
 
     private fun pageHeight(size: PdfPageSize) =
-        (renderWidth * size.heightPoints / size.widthPoints).toInt().coerceAtLeast(1)
+        size.layoutHeight(renderWidth)
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
@@ -1766,6 +1788,7 @@ class PdfReaderActivity : ComponentActivity() {
         private const val STATE_PAGINATED = "pdf_paginated"
         private val readerProcess = java.util.UUID.randomUUID().toString()
         private const val STATE_SESSION = "pdf_session"
+        private const val STATE_FAILURES = "pdf_failures"
         private const val STATE_PAGE = "pdf_page"
         private const val STATE_FRACTION_X = "pdf_fraction_x"
         private const val STATE_FRACTION_Y = "pdf_fraction_y"

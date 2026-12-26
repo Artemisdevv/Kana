@@ -50,12 +50,12 @@ internal object Wire {
         return minOf(remaining, 100L).toInt()
     }
 
-    fun pixelHeader(input: DataInputStream, width: Int, height: Int): Pair<Int, Int> {
+    fun pixelHeader(input: DataInputStream, width: Int, height: Int, tolerance: Int = 0): Pair<Int, Int> {
         val w = input.readInt()
         val h = input.readInt()
         require(input.readInt() == bytes(w, h))
-        if (width == 0) require(maxOf(w, h) == 512) else require(w == width)
-        if (height != 0) require(h == height)
+        require(w == width && height > 0 && tolerance in 0..1)
+        require(kotlin.math.abs(h.toLong() - height) <= tolerance)
         return w to h
     }
 

@@ -20,6 +20,7 @@ class PasswordRequiredPdf(cause: Throwable) : IOException("This PDF requires a p
 
 /** Worker-only facade. Native document ownership never leaves the isolated service. */
 class PdfiumDocumentOpener : PdfDocumentOpener {
+    internal var onTimeout: () -> Unit = {}
     override fun open(context: Context, uri: Uri): PdfDocumentSession =
         open(context, uri, external = false, CancellationSignal())
 
@@ -35,7 +36,7 @@ class PdfiumDocumentOpener : PdfDocumentOpener {
 
     internal fun open(context: Context, uri: Uri, external: Boolean, signal: CancellationSignal): PdfDocumentSession {
         val descriptor = PdfInput.open(context, uri, external, signal)
-        return RemotePdfSession.open(context, descriptor, signal)
+        return RemotePdfSession.open(context, descriptor, signal, onTimeout)
     }
 
     /** Both library import and restore validation require a complete inspection. */
@@ -63,7 +64,7 @@ internal fun inspectSession(
     try {
         cover(thumbnail)
     } finally {
-        thumbnail.recycle()
+        com.artemis.ebookreader.pdf.isolation.HostPixels.recycle(thumbnail)
     }
     metadata
 }
