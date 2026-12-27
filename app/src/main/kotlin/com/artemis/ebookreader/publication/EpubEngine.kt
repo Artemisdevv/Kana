@@ -2,6 +2,7 @@ package com.artemis.ebookreader.publication
 
 import android.content.Context
 import com.artemis.ebookreader.formats.BookFormats
+import com.artemis.ebookreader.formats.ConversionDetail
 import com.artemis.ebookreader.formats.ConversionFailure
 import com.artemis.ebookreader.formats.ConversionProblem
 import kotlinx.coroutines.currentCoroutineContext
@@ -30,9 +31,24 @@ import org.readium.r2.shared.util.use
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.epub.EpubParser
 
-internal enum class BookProblem { UnsupportedMobi, Parser, Unsupported, Corrupt, Protected, TooLarge, Unreadable, Missing, PdfUnavailable, PdfCorrupt, PdfPassword, ContentLoss }
+internal enum class BookProblem {
+    UnsupportedMobi, Parser, Unsupported, Corrupt, Unsafe, Protected, TooLarge, Unreadable, Missing,
+    PdfUnavailable, PdfCorrupt, PdfPassword, ContentLoss,
+}
 
-internal class BookFailure(val problem: BookProblem) : IOException(problem.name)
+internal class BookFailure(val problem: BookProblem, val detail: ConversionDetail? = null) : IOException(problem.name)
+
+internal fun ConversionFailure.asBookFailure(invalid: BookProblem = BookProblem.Corrupt): BookFailure =
+    BookFailure(when (problem) {
+        ConversionProblem.Invalid -> invalid
+        ConversionProblem.Unsafe -> BookProblem.Unsafe
+        ConversionProblem.Limit -> BookProblem.TooLarge
+        ConversionProblem.Unsupported -> BookProblem.Unsupported
+        ConversionProblem.Protected -> BookProblem.Protected
+        ConversionProblem.UnsupportedMobi -> BookProblem.UnsupportedMobi
+        ConversionProblem.Parser -> BookProblem.Parser
+        ConversionProblem.ContentLoss -> BookProblem.ContentLoss
+    }, detail)
 
 @OptIn(ExperimentalReadiumApi::class)
 internal class EpubEngine(context: Context) {
@@ -126,13 +142,9 @@ internal class EpubEngine(context: Context) {
                 }
             }
         } catch (failure: ConversionFailure) {
-            throw BookFailure(when (failure.problem) {
-                ConversionProblem.Limit -> BookProblem.TooLarge
-                ConversionProblem.Protected -> BookProblem.Protected
-                else -> invalidFormat
-            })
+            throw failure.asBookFailure(invalidFormat)
         } catch (_: ZipException) {
-            throw BookFailure(invalidFormat)
+            throw BookFailure(invalidFormat, ConversionDetail.ArchiveStructure)
         }
     }
 

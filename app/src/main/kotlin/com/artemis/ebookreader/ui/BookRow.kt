@@ -244,6 +244,7 @@ internal fun bookProblemMessage(problem: BookProblem): Int = when (problem) {
     BookProblem.ContentLoss -> R.string.book_conversion_content_loss
     BookProblem.Unsupported -> R.string.book_unsupported
     BookProblem.Corrupt -> R.string.book_corrupt
+    BookProblem.Unsafe -> R.string.book_unsafe
     BookProblem.Protected -> R.string.book_protected
     BookProblem.TooLarge -> R.string.book_too_large
     BookProblem.Unreadable -> R.string.book_unreadable

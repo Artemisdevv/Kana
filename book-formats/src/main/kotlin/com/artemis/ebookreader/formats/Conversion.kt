@@ -17,7 +17,18 @@ import java.util.zip.ZipFile
 
 enum class ConversionProblem { Invalid, Limit, Unsafe, Unsupported, Protected, UnsupportedMobi, Parser, ContentLoss }
 
-class ConversionFailure(val problem: ConversionProblem, cause: Throwable? = null) :
+// Only fixed codes cross into import results. Never report source text or paths.
+enum class ConversionDetail {
+    ArchivePath, ArchiveStructure, MarkupTags, MarkupAttributes, AttributesPerTag,
+    PublicationTags, PublicationAttributes,
+    EssentialResource, RepeatedMissingResources, NoReadableContent,
+}
+
+class ConversionFailure(
+    val problem: ConversionProblem,
+    cause: Throwable? = null,
+    val detail: ConversionDetail? = null,
+) :
     IOException(problem.name, cause)
 
 internal fun invalid(): Nothing = throw ConversionFailure(ConversionProblem.Invalid)
@@ -35,7 +46,12 @@ interface BookConverter {
 }
 
 object BookFormats {
-    fun checkArchiveDirectory(file: File, check: () -> Unit): Int = preflight(file, check)
+    fun checkArchiveDirectory(file: File, check: () -> Unit): Int = try {
+        preflight(file, check)
+    } catch (failure: ConversionFailure) {
+        if (failure.problem != ConversionProblem.Invalid) throw failure
+        throw ConversionFailure(failure.problem, failure, ConversionDetail.ArchiveStructure)
+    }
 
     // Ordinary EPUB archives stay on the existing EpubEngine path.
     fun identify(context: android.content.Context, file: File, check: () -> Unit): BookConverter? {
@@ -45,20 +61,19 @@ object BookFormats {
         }
         if (zipped) {
             try {
-                val entries = preflight(file, check)
+                val entries = checkArchiveDirectory(file, check)
                 ZipFile(file).use { zip ->
                     if (zip.size() != entries) invalid()
                     if (zip.getEntry("META-INF/container.xml") != null) return null
                     limit(zip.size() <= 10000)
-                    if (zip.size() != 1) throw ConversionFailure(ConversionProblem.Unsupported)
-                    val entry = zip.entries().nextElement()
+                    val entry = zip.singleBookEntry()
                     safe(entry.name.length <= 1024 && entry.name.split('/', '\\').none {
                         it == ".." || it.isEmpty() || ':' in it
                     })
                     limit(entry.size in 1..MAX_XML && entry.size <= entry.compressedSize * 500 + 65536)
                 }
             } catch (e: ZipException) {
-                throw ConversionFailure(ConversionProblem.Invalid, e)
+                throw ConversionFailure(ConversionProblem.Invalid, e, ConversionDetail.ArchiveStructure)
             }
         } else {
             val prefix = file.inputStream().use { it.readNBytesCompat(1024) }.toString(Charsets.ISO_8859_1)
@@ -71,6 +86,18 @@ object BookFormats {
 }
 
 private const val MAX_XML = 256L * 1024 * 1024
+
+// FB2.ZIP permits one XML payload. Directory records never count as books
+// and must not conceal additional data.
+private fun ZipFile.singleBookEntry(): java.util.zip.ZipEntry {
+    var book: java.util.zip.ZipEntry? = null
+    for (entry in entries()) {
+        if (entry.isDirectory) continue
+        if (book != null) throw ConversionFailure(ConversionProblem.Unsupported)
+        book = entry
+    }
+    return book ?: throw ConversionFailure(ConversionProblem.Unsupported)
+}
 
 internal class XmlSource(private val file: File, val zipped: Boolean) {
     fun isFictionBook(check: () -> Unit): Boolean = read(false, check) { input ->
@@ -145,7 +172,7 @@ internal class XmlSource(private val file: File, val zipped: Boolean) {
             return file.inputStream().use(block)
         }
         return ZipFile(file).use { zip ->
-            val entry = zip.entries().nextElement()
+            val entry = zip.singleBookEntry()
             val crc = CRC32()
             val input = object : FilterInputStream(CheckedInputStream(zip.getInputStream(entry), crc)) {
                 var count = 0L

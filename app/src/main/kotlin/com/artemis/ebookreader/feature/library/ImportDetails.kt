@@ -5,6 +5,7 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.AtomicFile
 import com.artemis.ebookreader.data.library.ImportResult
+import com.artemis.ebookreader.formats.ConversionDetail
 import com.artemis.ebookreader.publication.BookFailure
 import com.artemis.ebookreader.publication.BookProblem
 import java.io.DataInputStream
@@ -20,24 +21,50 @@ internal enum class ImportIssue(val reason: String, val detail: String) {
     PdfUnavailable("PDF skipped", "PDF support requires Android 8.0 or later."),
     Password("Password required", "This PDF requires a password."),
     Invalid("Invalid file", "The file could not be validated as a readable book."),
+    InvalidArchive("Invalid archive", "The ZIP directory or archive structure is damaged."),
+    UnsafeArchive("Unsafe archive path", "An archive entry has an absolute, malformed or parent-relative path."),
+    UnsafeContent("Unsafe content", "The book contains content that Kana cannot safely process."),
+    InvalidPdf("Invalid PDF", "The PDF could not be opened or its pages could not be read."),
     Unsupported("Unsupported format", "This file type is not supported."),
     Variant("Unsupported MOBI variant", "Try another edition of this book."),
     Limit("Import limit exceeded", "The book exceeds a supported size or processing limit."),
+    MarkupTags("Too many markup tags", "One document exceeds the safe limit of 100,000 markup tag markers."),
+    MarkupAttributes("Too many markup attributes", "One document exceeds the safe limit of 65,536 attribute separators."),
+    PublicationTags("Too many markup tags", "The publication exceeds the safe limit of 200,000 markup tag markers."),
+    PublicationAttributes("Too many markup attributes", "The publication exceeds the safe limit of 200,000 attribute separators."),
+    AttributesPerTag("Too many attributes on a tag", "A markup tag exceeds the safe limit of 64 attribute separators."),
     Permission("Access denied", "Choose the file again and allow access."),
     Storage("Insufficient storage", "Free some device storage and try again."),
     Missing("File unavailable", "Check that the file still exists and is accessible."),
     Unreadable("Cannot read file", "Check the source and try again."),
     Parser("Processing failed", "The book parser could not complete its work."),
     ContentLoss("Conversion incomplete", "Kana stopped conversion to avoid losing content."),
+    EssentialResource("Required content unavailable", "A required resource has no usable text alternative."),
+    RepeatedMissingResources("Missing resources", "At least three resources could not be resolved and have no text alternatives."),
+    NoReadableContent("No readable content", "After unresolved resources were excluded, no readable content remained."),
     Unknown("Import failed", "Kana could not determine the cause.")
 }
 
 internal fun Exception.importIssue(): ImportIssue {
+    if (this is BookFailure && detail != null) return when (detail) {
+        ConversionDetail.ArchivePath -> ImportIssue.UnsafeArchive
+        ConversionDetail.ArchiveStructure -> ImportIssue.InvalidArchive
+        ConversionDetail.MarkupTags -> ImportIssue.MarkupTags
+        ConversionDetail.MarkupAttributes -> ImportIssue.MarkupAttributes
+        ConversionDetail.PublicationTags -> ImportIssue.PublicationTags
+        ConversionDetail.PublicationAttributes -> ImportIssue.PublicationAttributes
+        ConversionDetail.AttributesPerTag -> ImportIssue.AttributesPerTag
+        ConversionDetail.EssentialResource -> ImportIssue.EssentialResource
+        ConversionDetail.RepeatedMissingResources -> ImportIssue.RepeatedMissingResources
+        ConversionDetail.NoReadableContent -> ImportIssue.NoReadableContent
+    }
     if (this is BookFailure) return when (problem) {
         BookProblem.UnsupportedMobi -> ImportIssue.Variant
         BookProblem.Parser -> ImportIssue.Parser
         BookProblem.Unsupported -> ImportIssue.Unsupported
-        BookProblem.Corrupt, BookProblem.PdfCorrupt -> ImportIssue.Invalid
+        BookProblem.Corrupt -> ImportIssue.Invalid
+        BookProblem.PdfCorrupt -> ImportIssue.InvalidPdf
+        BookProblem.Unsafe -> ImportIssue.UnsafeContent
         BookProblem.Protected -> ImportIssue.Protected
         BookProblem.TooLarge -> ImportIssue.Limit
         BookProblem.Unreadable -> ImportIssue.Unreadable
@@ -59,14 +86,23 @@ internal fun Exception.importIssue(): ImportIssue {
     return if (this is java.io.FileNotFoundException) ImportIssue.Missing else ImportIssue.Unknown
 }
 
-private val unsafe = Regex("""[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]""")
+private val unsafe = Regex("""[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]""")
 private val encodedSeparator = Regex("(?i)%2f|%5c")
-private val secret = Regex("(?i)(password|passwd|secret|token|api[_-]?key|authorization)\\s*[:=]|@|://")
+private val secret = Regex("(?i)(password|passwd|secret|token|api[_-]?key|authorization)\\s*[:=]|://")
+private val uriPrefix = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
 internal fun safeFilename(raw: String): String {
-    val name = raw.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('\\')
-        .replace(encodedSeparator, "/").substringAfterLast('/').replace(unsafe, "").trim()
+    // DISPLAY_NAME is a filename, so # and ? are literal. Only strip URI
+    // fragments and queries when a provider actually returns a URI.
+    val path = if (uriPrefix.containsMatchIn(raw)) {
+        val uri = raw.substringBefore('?').substringBefore('#')
+        if (uri.substringAfter("://").indexOf('/') < 0) return "Unnamed file"
+        uri.replace(encodedSeparator, "/")
+    } else raw
+    val name = path.substringAfterLast('/').substringAfterLast('\\').replace(unsafe, "")
     if (name.isBlank() || secret.containsMatchIn(name)) return "Unnamed file"
-    return if (name.length <= 255) name else name.take(220) + "..." + name.takeLast(32)
+    // The result cache uses writeUTF. Keep normal filenames intact and reject
+    // hostile provider values that could overflow a single encoded field.
+    return if (name.length <= 8192) name else "Unnamed file"
 }
 
 internal data class ImportEntry(val name: String, val group: ImportGroup, val issue: ImportIssue?, val converting: Boolean) {

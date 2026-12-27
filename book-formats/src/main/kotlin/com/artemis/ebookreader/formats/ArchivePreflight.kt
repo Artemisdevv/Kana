@@ -58,12 +58,15 @@ internal fun preflight(file: File, check: () -> Unit) = RandomAccessFile(file, "
         val nameLen = header.u16(28).toInt()
         val extraLen = header.u16(30).toInt()
         val commentLen = header.u16(32).toInt()
-        if (nameLen <= end - start - 46) {
-            val name = ByteArray(nameLen).also(input::readFully)
-            if (String(name, Charsets.UTF_8).split('/', '\\').any { it == ".." || it.isEmpty() || ':' in it }) {
-                throw ConversionFailure(ConversionProblem.Unsafe)
-            }
+        if (nameLen + extraLen + commentLen > end - start - 46) invalid()
+        val name = String(ByteArray(nameLen).also(input::readFully), Charsets.UTF_8)
+        // ZIP directories have exactly one terminal slash. Keep leading, repeated
+        // and trailing backslash separators visible to the segment checks.
+        val path = name.removeSuffix("/")
+        if (path.split('/', '\\').any { it == ".." || it.isEmpty() || ':' in it || '\u0000' in it }) {
+            throw ConversionFailure(ConversionProblem.Unsafe, detail = ConversionDetail.ArchivePath)
         }
+        if (name.endsWith('/') && header.u32(24) != 0L) invalid()
         start += 46 + nameLen + extraLen + commentLen
     }
     if (start != end) invalid()

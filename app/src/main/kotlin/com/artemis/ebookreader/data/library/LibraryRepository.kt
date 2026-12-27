@@ -46,6 +46,7 @@ import com.artemis.ebookreader.publication.BookFailure
 import com.artemis.ebookreader.publication.BookProblem
 import com.artemis.ebookreader.publication.EpubEngine
 import com.artemis.ebookreader.publication.SavedLocation
+import com.artemis.ebookreader.publication.asBookFailure
 import com.artemis.ebookreader.publication.bookmarkKey
 import com.artemis.ebookreader.publication.bookmarkPoint
 import java.io.File
@@ -819,7 +820,7 @@ internal class LibraryRepository(
             null
         }
         val sourceName = name ?: uri.takeIf { it.scheme == "file" }?.lastPathSegment
-        val display = sourceName.orEmpty().take(180)
+        val display = sourceName.orEmpty()
         onOperation(display, false)
         importDocument(sourceName, mime.equals(BookFormat.Pdf.mimeType, ignoreCase = true), requirePdf, matching, expectedPdf,
             onConverted = onConverted, onConversion = { onOperation(display, it) }) {
@@ -1020,15 +1021,7 @@ internal class LibraryRepository(
                     }
                 }
             } catch (failure: ConversionFailure) {
-                throw BookFailure(when (failure.problem) {
-                    ConversionProblem.Limit -> BookProblem.TooLarge
-                    ConversionProblem.Unsupported -> BookProblem.Unsupported
-                    ConversionProblem.Protected -> BookProblem.Protected
-                    ConversionProblem.UnsupportedMobi -> BookProblem.UnsupportedMobi
-                    ConversionProblem.Parser -> BookProblem.Parser
-                    ConversionProblem.ContentLoss -> BookProblem.ContentLoss
-                    else -> BookProblem.Corrupt
-                })
+                throw failure.asBookFailure()
             } catch (_: BookTooLarge) {
                 throw BookFailure(BookProblem.TooLarge)
             } finally {
@@ -1304,21 +1297,16 @@ internal class LibraryRepository(
                                 it.section == null && (it.progression ?: 0.0) == 0.0
                         } to token
                     }
-                    val readable = if (asset.sourceSha256 == null) {
-                        asset.state == Present && hasPayload(file, asset.byteLength)
-                    } else {
-                        verified(file, asset.byteLength, asset.sha256) { coroutineContext.ensureActive() }
+                    // Availability describes the stored bytes, independently of parser acceptance.
+                    // Recheck a formerly missing asset against its recorded identity before restoring it.
+                    val problem = publicationProblem(asset, file)
+                    if (problem != null) {
+                        if (problem == BookProblem.Missing && asset.state != Missing) {
+                            mutations.mutate { dao.setAvailability(asset.sha256, Missing) }
+                        }
+                        throw BookFailure(problem)
                     }
-                    if (!readable) {
-                        mutations.mutate { dao.setAvailability(asset.sha256, Missing) }
-                        throw BookFailure(BookProblem.Missing)
-                    }
-                    val publication = try {
-                        engine.open(file, file.name, paginated = true)
-                    } catch (failure: BookFailure) {
-                        mutations.mutate { dao.setAvailability(asset.sha256, Missing) }
-                        throw failure
-                    }
+                    val publication = engine.open(file, file.name, paginated = true)
                     OpenBook(book, publication, state, generation).also {
                         opened = it
                         if (asset.state != Present) mutations.mutate { dao.setAvailability(asset.sha256, Present) }
@@ -1331,6 +1319,22 @@ internal class LibraryRepository(
         }
     }
 
+    private suspend fun publicationProblem(asset: ImportedFile, file: File): BookProblem? {
+        val job = kotlinx.coroutines.currentCoroutineContext()
+        return try {
+            val entry = inspectStorageEntry(file) ?: return BookProblem.Missing
+            if (entry.type != StorageNodeType.File) return BookProblem.Unreadable
+            if (entry.bytes != asset.byteLength) return BookProblem.Corrupt
+            if (asset.sourceSha256 != null || asset.state != Present) {
+                val digest = file.inputStream().use { copyAndHash(it) { job.ensureActive() }.sha256 }
+                if (digest != asset.sha256) return BookProblem.Corrupt
+            }
+            null
+        } catch (_: IOException) {
+            BookProblem.Unreadable
+        }
+    }
+
     // Open the exact asset without marking availability or touching reading state.
     suspend fun openPaginationPublication(digest: String): Publication {
         var opened: Publication? = null
@@ -1340,9 +1344,7 @@ internal class LibraryRepository(
                     val asset = dao.file(digest) ?: throw BookFailure(BookProblem.Missing)
                     if (asset.readingFormat != BookFormat.Epub) throw BookFailure(BookProblem.Unsupported)
                     val file = bookFile(asset)
-                    if (asset.state == Missing || !hasPayload(file, asset.byteLength)) {
-                        throw BookFailure(BookProblem.Missing)
-                    }
+                    publicationProblem(asset, file)?.let { throw BookFailure(it) }
                     engine.open(file, file.name, paginated = true).also { opened = it }
                 }
             }

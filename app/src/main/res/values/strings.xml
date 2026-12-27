@@ -229,6 +229,7 @@
     <string name="reader_external_pdf_history_summary">Remember PDFs opened from other apps in your reading history.</string>
     <string name="history_external_pdf_unavailable">Open this PDF again from its source to restore access.</string>
     <string name="book_corrupt">This book could not be read. Try importing another copy.</string>
+    <string name="book_unsafe">This book contains unsafe archive paths or content and cannot be opened.</string>
     <string name="book_protected">This book is copy-protected. Choose a DRM-free edition.</string>
     <string name="book_too_large">This book exceeds the supported size limit.</string>
     <string name="book_unreadable">Could not access this book. Check the file and available device storage.</string>

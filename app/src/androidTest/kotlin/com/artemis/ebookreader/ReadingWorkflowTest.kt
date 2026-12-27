@@ -14,6 +14,13 @@ import androidx.lifecycle.withResumed
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.artemis.ebookreader.data.library.Book
+import com.artemis.ebookreader.data.library.Bookmark
+import com.artemis.ebookreader.data.library.Highlight
+import com.artemis.ebookreader.data.storage.copyAndHash
+import com.artemis.ebookreader.formats.BookFormats
+import com.artemis.ebookreader.formats.ConversionDetail
+import com.artemis.ebookreader.formats.ConversionFailure
+import com.artemis.ebookreader.formats.ConversionProblem
 import com.artemis.ebookreader.data.library.BookFormat
 import com.artemis.ebookreader.data.library.ImportSummary
 import com.artemis.ebookreader.data.library.PdfLibraryIntegration
@@ -1115,6 +1122,79 @@ class ReadingWorkflowTest {
     }
 
     @Test
+    fun directoryEntriesImportAndRecoverWithoutReplacingThePublication() = runBlocking {
+        val bytes = epub("Directory", directory = "META-INF/")
+        assertEquals(ImportResult.Added, library.importBook("Directory.epub") { bytes.inputStream() })
+        val book = library.library.first().single().book
+        val dao = database.libraryDao()
+        val asset = requireNotNull(dao.file(book.assetSha256))
+        val saved = secondChapter(book)
+        library.recordReading(book, 100, saved)
+        val locator = saved.locator.toJSON().toString()
+        val bookmark = Bookmark("mark", book.bookId, "location", locator, "Chapter", null, 100, 1, 0.5, 0.5)
+        val highlight = Highlight("highlight", book.bookId, "range", locator, "Lamp", "Chapter",
+            "yellow", "note", 100, 100, 1, 0.5)
+        dao.insertBookmark(bookmark)
+        dao.insertHighlight(highlight)
+        val state = dao.readingState(book.bookId)
+        dao.setAvailability(book.assetSha256, "MISSING")
+        database.close()
+        openDatabase()
+        library.recover()
+        val recovered = database.libraryDao()
+        assertEquals(asset, recovered.file(book.assetSha256))
+        assertEquals(book, recovered.book(book.bookId))
+        assertEquals(state, recovered.readingState(book.bookId))
+        assertEquals(listOf(bookmark), recovered.bookmarks(book.bookId).first())
+        assertEquals(listOf(highlight), recovered.highlights(book.bookId).first())
+        library.openBook(book.bookId).use { assertEquals(2, it.publication.readingOrder.size) }
+        library.openPaginationPublication(book.assetSha256).use { assertEquals(2, it.readingOrder.size) }
+        assertEquals(ImportResult.Duplicate, library.importBook("Renamed.epub") { bytes.inputStream() })
+        assertArrayEquals(bytes, File(files, "books/${book.assetSha256}.epub").readBytes())
+    }
+
+    @Test
+    fun archivePathChecksRejectMalformedDirectoriesAndPreserveAvailability() = runBlocking {
+        val dao = database.libraryDao()
+        val paths = listOf("/", "/absolute/", "\\absolute/", "a//", "a//b/", "../", "a/../", "a\\..\\b/",
+            "a\\", "C:/", "a:b/", "a\u0000b/")
+        for (path in paths) {
+            val bytes = epub("Unsafe", directory = path)
+            expect(BookProblem.Unsafe) { library.importBook("Unsafe.epub") { bytes.inputStream() } }
+        }
+        assertTrue(library.library.first().isEmpty())
+        val bytes = epub("Unsafe", directory = "../")
+        val file = File(files, "books")
+        file.mkdirs()
+        val copied = copyAndHash(bytes.inputStream())
+        val stored = File(file, "${copied.sha256}.epub")
+        stored.writeBytes(bytes)
+        val failure = org.junit.Assert.assertThrows(ConversionFailure::class.java) {
+            BookFormats.checkArchiveDirectory(stored) {}
+        }
+        assertEquals(ConversionProblem.Unsafe, failure.problem)
+        assertEquals(ConversionDetail.ArchivePath, failure.detail)
+        dao.addToLibrary(com.artemis.ebookreader.data.library.ImportedFile(copied.sha256, "epub", copied.size, "PRESENT"),
+            Book("unsafe", copied.sha256, "Unsafe", "[]", null, null, null, "Unsafe.epub", 1))
+        expect(BookProblem.Unsafe) { library.openBook("unsafe").close() }
+        assertEquals("PRESENT", dao.file(copied.sha256)?.state)
+        assertArrayEquals(bytes, stored.readBytes())
+    }
+
+    @Test
+    fun archiveDirectoryCannotContainHiddenPayload() = runBlocking {
+        val bytes = ByteArrayOutputStream().also { output ->
+            ZipOutputStream(output).use {
+                it.putNextEntry(ZipEntry("folder/"))
+                it.write(byteArrayOf(1))
+                it.closeEntry()
+            }
+        }.toByteArray()
+        expect(BookProblem.Corrupt) { library.importBook("invalid.epub") { bytes.inputStream() } }
+        assertTrue(library.library.first().isEmpty())
+    }
+
+    @Test
     fun unreadableMissingAndCorruptFilesPreserveRecoverableState() = runBlocking {
         val broken = "Broken file".toByteArray()
         expect(BookProblem.PdfCorrupt) { library.importBook("document.pdf") { broken.inputStream() } }
@@ -1138,6 +1218,10 @@ class ReadingWorkflowTest {
         assertEquals(ImportResult.Relinked, library.importBook("renamed.epub") { content.inputStream() })
         internal.writeBytes(ByteArray(content.size))
         expect(BookProblem.Corrupt) { library.openBook(book.bookId).close() }
+        assertTrue(library.history.first().single().available)
+        internal.writeBytes(ByteArray(1))
+        expect(BookProblem.Corrupt) { library.openBook(book.bookId).close() }
+        assertTrue(library.history.first().single().available)
         assertEquals(ImportResult.Relinked, library.importBook("original.epub") { content.inputStream() })
         assertEquals(book.bookId, library.history.first().single().book.bookId)
         library.openBook(book.bookId).close()
@@ -1177,7 +1261,7 @@ class ReadingWorkflowTest {
         return content.toString().toByteArray(Charsets.US_ASCII)
     }
 
-    private fun epub(title: String, sharedSpine: Boolean = false): ByteArray {
+    private fun epub(title: String, sharedSpine: Boolean = false, directory: String? = null): ByteArray {
         val result = ByteArrayOutputStream()
         ZipOutputStream(result).use { zip ->
             val mimetype = "application/epub+zip".toByteArray()
@@ -1195,6 +1279,7 @@ class ReadingWorkflowTest {
                 zip.closeEntry()
             }
 
+            if (directory != null) entry(directory, byteArrayOf())
             entry("META-INF/container.xml", """
                 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
                   <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles>

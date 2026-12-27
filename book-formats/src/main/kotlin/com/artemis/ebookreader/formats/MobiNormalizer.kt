@@ -176,7 +176,12 @@ private class MarkupBudget(private val check: () -> Unit) {
             if (i and 65535 == 0) check()
             when (bytes[i].toInt()) {
                 60 -> { // <
-                    limit(++tags <= 200000 && ++localTags <= 100000)
+                    if (++tags > 200000) {
+                        throw ConversionFailure(ConversionProblem.Limit, detail = ConversionDetail.PublicationTags)
+                    }
+                    if (++localTags > 100000) {
+                        throw ConversionFailure(ConversionProblem.Limit, detail = ConversionDetail.MarkupTags)
+                    }
                     tag = true
                     run = 0
                     fields = 0
@@ -185,7 +190,17 @@ private class MarkupBudget(private val check: () -> Unit) {
                     tag = false
                     run = 0
                 }
-                61 -> if (tag) limit(++fields <= 64 && ++attributes <= 200000 && ++localAttributes <= 65536) // =
+                61 -> if (tag) { // =
+                    if (++fields > 64) {
+                        throw ConversionFailure(ConversionProblem.Limit, detail = ConversionDetail.AttributesPerTag)
+                    }
+                    if (++attributes > 200000) {
+                        throw ConversionFailure(ConversionProblem.Limit, detail = ConversionDetail.PublicationAttributes)
+                    }
+                    if (++localAttributes > 65536) {
+                        throw ConversionFailure(ConversionProblem.Limit, detail = ConversionDetail.MarkupAttributes)
+                    }
+                }
             }
             limit(++run <= if (tag) 32768 else 1024 * 1024)
         }

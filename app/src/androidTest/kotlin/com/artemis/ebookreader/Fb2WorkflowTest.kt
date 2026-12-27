@@ -71,6 +71,31 @@ class Fb2WorkflowTest {
         <binary id="cover" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=</binary>
         </FictionBook>""".trimIndent().toByteArray()
 
+    @Test fun zippedFb2AllowsDirectoriesButRequiresOnePayload() = runBlocking {
+        val content = novelFb2("Nested").toByteArray()
+        fun archive(vararg names: String) = ByteArrayOutputStream().also { buffer ->
+            ZipOutputStream(buffer).use { zip ->
+                for (name in names) {
+                    zip.putNextEntry(ZipEntry(name))
+                    if (!name.endsWith('/')) zip.write(content)
+                    zip.closeEntry()
+                }
+            }
+        }.toByteArray()
+        val bytes = archive("books/", "books/novel.fb2")
+        assertEquals(ImportResult.Added, library.importBook("Nested.fb2.zip") { bytes.inputStream() })
+        library.openBook(library.library.first().single().book.bookId).close()
+        for (invalid in listOf(archive("../", "novel.fb2"), archive("books/", "a.fb2", "b.fb2"))) {
+            try {
+                library.importBook("invalid.fb2.zip") { invalid.inputStream() }
+                fail("Accepted an unsafe or ambiguous archive")
+            } catch (failure: BookFailure) {
+                assertTrue(failure.problem in setOf(BookProblem.Unsafe, BookProblem.Unsupported))
+            }
+        }
+        assertEquals(1, library.library.first().size)
+    }
+
     @Test fun missingIllustrationsReportContentLossForPlainAndZippedBooks() = runBlocking {
         val bytes = """<FictionBook><body><section><image href="#missing"/></section></body></FictionBook>""".toByteArray()
         for ((filename, input) in listOf("empty.fb2" to bytes, "empty.fb2.zip" to zip(bytes))) {
