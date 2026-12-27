@@ -157,6 +157,100 @@ class PdfIsolationTest {
         override fun unbindService(conn: ServiceConnection) = baseContext.unbindService(bridge)
     }
 
+    @Test fun rejectsHostilePageHeightBeforeAllocation() {
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val file = File.createTempFile("geometry", ".pdf", context.cacheDir)
+        registry.context.assets.open("text.pdf").use { input -> file.outputStream().use(input::copyTo) }
+        val host = object : ContextWrapper(context) {
+            override fun getApplicationContext() = this
+
+            override fun bindIsolatedService(
+                service: Intent, flags: Int, instanceName: String, executor: Executor, conn: ServiceConnection,
+            ): Boolean {
+                val endpoint = object : Binder() {
+                    override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                        check(data.readInt() == Wire.VERSION)
+                        data.readStrongBinder()
+                        val sequence = data.readLong()
+                        repeat(6) { data.readInt() }
+                        data.readString()
+                        val pipe = requireNotNull(data.readFileDescriptor())
+                        java.io.DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(pipe)).use { out ->
+                            out.writeInt(Wire.VERSION)
+                            out.writeInt(code)
+                            out.writeLong(sequence)
+                            out.writeInt(Wire.OK)
+                            when (code) {
+                                Wire.OPEN -> { out.writeInt(Process.myUid() + 1); out.writeInt(2) }
+                                Wire.SIZE -> { out.writeFloat(612f); out.writeFloat(792f) }
+                                Wire.PAGE -> {
+                                    out.writeInt(306)
+                                    out.writeInt(32768)
+                                    out.writeInt(306 * 32768 * 4)
+                                    out.writeInt(0)
+                                }
+                                else -> error("Unexpected operation")
+                            }
+                            out.writeInt(Wire.END)
+                        }
+                        return true
+                    }
+                }
+                conn.onServiceConnected(requireNotNull(service.component), endpoint)
+                return true
+            }
+
+            override fun unbindService(conn: ServiceConnection) = Unit
+        }
+        try {
+            PdfiumDocumentOpener().open(host, Uri.fromFile(file)).use { doc ->
+                val error = assertThrows(ParserLost::class.java) { doc.renderPage(0, 306) }
+                assertTrue(error.cause is IllegalArgumentException)
+                assertThrows(ParserLost::class.java) { doc.pageSizes() }
+            }
+        } finally { file.delete() }
+    }
+
+    @Test fun legacyTimeoutQuarantinesServiceUntilDeath() {
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT in 26..28)
+        val unbound = CountDownLatch(1)
+        val host = object : ContextWrapper(context) {
+            override fun bindService(service: Intent, conn: ServiceConnection, flags: Int): Boolean {
+                val endpoint = object : Binder() {
+                    override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                        Thread.sleep(400)
+                        return true
+                    }
+                }
+                conn.onServiceConnected(requireNotNull(service.component), endpoint)
+                return true
+            }
+
+            override fun unbindService(conn: ServiceConnection) { unbound.countDown() }
+        }
+        val stalled = PdfParserConnection(host, CancellationSignal())
+        val others = List(3) { PdfParserConnection(context, CancellationSignal()) }
+        val next = PdfParserConnection(context, CancellationSignal())
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            stalled.connect()
+            assertThrows(ParserLost::class.java) { stalled.deadline(100) { stalled.send(Wire.OPEN) {} } }
+            assertTrue(unbound.await(2, TimeUnit.SECONDS))
+            others.forEach { it.connect() }
+            val blocked = pool.submit { next.connect() }
+            Thread.sleep(350)
+            assertFalse(blocked.isDone)
+            stalled.binderDied()
+            blocked.get(5, TimeUnit.SECONDS)
+            assertFalse(next.stopped)
+        } finally {
+            stalled.binderDied()
+            others.forEach { it.close() }
+            next.close()
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun blockedSubmissionInvalidatesAndUnbindsWithoutClose() {
         org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= 29)
         val entered = CountDownLatch(1)

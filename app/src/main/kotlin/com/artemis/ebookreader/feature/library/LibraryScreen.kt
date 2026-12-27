@@ -1,11 +1,31 @@
 package com.artemis.ebookreader.feature.library
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,10 +39,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -38,9 +57,9 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -54,9 +73,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -65,7 +84,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -98,6 +116,7 @@ internal fun LibraryScreen(
     bottomPadding: Dp,
     wide: Boolean = false,
     searchQuery: String? = null,
+    searchPill: (@Composable (Modifier) -> Unit)? = null,
     header: @Composable (String?, LibrarySelection?, Set<String>) -> Unit = { _, _, _ -> },
     onBookAction: (ShelfBook, LibraryBookAction) -> Unit = { _, _ -> },
     active: Boolean = true,
@@ -112,6 +131,18 @@ internal fun LibraryScreen(
     val selection by library.selection.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
+    val threshold = with(LocalDensity.current) { 30.dp.toPx() }
+    val scroll = remember(layout.mode, threshold, searchQuery != null, selection != null) {
+        SearchScroll(threshold)
+    }
+    val atTop by remember(layout.mode) {
+        derivedStateOf {
+            if (layout.mode == LibraryViewMode.Grid) !gridState.canScrollBackward else !listState.canScrollBackward
+        }
+    }
+    LaunchedEffect(atTop, scroll) {
+        if (atTop) scroll.showAtTop()
+    }
     // Reserve space at the end without changing the visible viewport used by cover transitions.
     val contentBottom = bottomPadding + if (selection == null && searchQuery == null) 80.dp else 0.dp
     val excludedBottom = with(LocalDensity.current) { bottomPadding.roundToPx() }
@@ -139,6 +170,16 @@ internal fun LibraryScreen(
         }
     }
     val term = searchQuery.orEmpty().trim()
+    if (searchQuery != null) {
+        var lastTerm by remember { mutableStateOf(term) }
+        LaunchedEffect(term) {
+            if (term != lastTerm) {
+                if (layout.mode == LibraryViewMode.Grid) gridState.requestScrollToItem(0)
+                else listState.requestScrollToItem(0)
+                lastTerm = term
+            }
+        }
+    }
     val fileTypes = organization?.fileTypes
     val filtersByFileType = organization?.filtersByFileType == true
     val filteredBooks = remember(books, term, fileTypes) {
@@ -152,7 +193,9 @@ internal fun LibraryScreen(
         if (filteredBooks != null) library.restrictSelection(selectableIds)
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val ime = if (searchQuery == null) Modifier else
+        Modifier.consumeWindowInsets(PaddingValues(bottom = bottomPadding)).imePadding()
+    Box(Modifier.fillMaxSize().then(ime)) {
         Column(Modifier.fillMaxSize()) {
             val total = books?.size
             val count = when {
@@ -163,7 +206,7 @@ internal fun LibraryScreen(
             header(count, visibleSelection, selectableIds)
             if (total == null || filteredBooks == null) return@Column
 
-            LibraryRefresh(Modifier.weight(1f).fillMaxWidth(), folders, library, active && selection == null,
+            LibraryRefresh(Modifier.weight(1f).fillMaxWidth().nestedScroll(scroll), folders, library, active && selection == null,
                 atTop = {
                     if (layout.mode == LibraryViewMode.Grid) !gridState.canScrollBackward
                     else !listState.canScrollBackward
@@ -325,6 +368,40 @@ internal fun LibraryScreen(
                 }
             }
         }
+        if (searchPill != null && selection == null && searchQuery == null) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = atTop || scroll.visible,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 84.dp,
+                        bottom = bottomPadding + 16.dp),
+                enter = slideInVertically(Motion.standard(Motion.Panel)) { it / 2 } + fadeIn(Motion.standard(Motion.Panel)),
+                exit = slideOutVertically(Motion.standard(280)) { it / 2 } + fadeOut(Motion.standard(280)),
+            ) {
+                searchPill(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+private class SearchScroll(private val threshold: Float) : NestedScrollConnection {
+    var visible by mutableStateOf(true)
+        private set
+    private var distance = 0f
+
+    fun showAtTop() {
+        visible = true
+        distance = 0f
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        val delta = consumed.y
+        if (delta * distance < 0f) distance = 0f
+        distance += delta
+        if (kotlin.math.abs(distance) >= threshold) {
+            visible = distance > 0f
+            distance = 0f
+        }
+        return Offset.Zero
     }
 }
 
@@ -377,63 +454,109 @@ private fun LibraryRefresh(
     }
 }
 
+// Keep the endpoints outside the two saveable scroll states. Only the destination
+// is composed, so the grid and the search field never need duplicate instances.
 @Composable
-internal fun LibrarySearchBar(
-    query: String?,
-    requestFocus: Boolean,
-    onFocusHandled: () -> Unit,
-    onQueryChange: (String) -> Unit,
-) {
-    val open = query != null
-    AnimatedVisibility(
-        visible = open,
-        enter = expandVertically(Motion.standard(Motion.Panel), expandFrom = Alignment.Top) +
-            fadeIn(Motion.standard(Motion.Panel)),
-        exit = shrinkVertically(Motion.standard(Motion.Panel), shrinkTowards = Alignment.Top) +
-            fadeOut(Motion.standard(Motion.Feedback)),
-    ) {
-        val focusRequester = remember { FocusRequester() }
-        val focusManager = LocalFocusManager.current
-        val keyboard = LocalSoftwareKeyboardController.current
-        val colors = MaterialTheme.colorScheme
-        val label = stringResource(R.string.library_search)
-        LaunchedEffect(requestFocus, open) {
-            if (requestFocus && open) {
-                focusRequester.requestFocus()
-                keyboard?.show()
-                onFocusHandled()
-            }
-        }
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            TextField(
-                value = query.orEmpty(),
-                onValueChange = onQueryChange,
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                    .transitionInput(open).focusRequester(focusRequester).semantics { contentDescription = label },
-                placeholder = { Text(label) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-                trailingIcon = {
-                    if (!query.isNullOrEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(painterResource(R.drawable.ic_close_search), stringResource(R.string.library_clear_search))
-                        }
-                    }
-                },
-                shape = CircleShape,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = colors.surfaceContainerHigh,
-                    unfocusedContainerColor = colors.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    focusManager.clearFocus()
-                    keyboard?.hide()
-                }),
-            )
-        }
+internal fun librarySearchMotion(expanded: Boolean): Modifier {
+    var pill by remember { mutableStateOf<Rect?>(null) }
+    var field by remember { mutableStateOf<Rect?>(null) }
+    val progress = animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = Motion.standard(Motion.Destination),
+        label = "Library search expansion",
+    )
+    return Modifier.onGloballyPositioned { coordinates ->
+        val bounds = Rect(coordinates.positionInRoot(), coordinates.size.toSize())
+        if (expanded) field = bounds else pill = bounds
+    }.graphicsLayer {
+        val start = pill ?: return@graphicsLayer
+        val end = field ?: return@graphicsLayer
+        val current = if (expanded) end else start
+        if (current.isEmpty) return@graphicsLayer
+        val bounds = lerp(start, end, progress.value)
+        transformOrigin = TransformOrigin(0f, 0f)
+        translationX = bounds.left - current.left
+        translationY = bounds.top - current.top
+        scaleX = bounds.width / current.width
+        scaleY = bounds.height / current.height
     }
 }
 
+@Composable
+internal fun LibrarySearchPill(modifier: Modifier, onActivate: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.heightIn(min = 48.dp).clip(CircleShape).background(colors.surfaceContainerHigh)
+            .border(1.dp, colors.outlineVariant, CircleShape)
+            .clickable(role = Role.Button, onClick = onActivate).padding(start = 14.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_search), null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+        Text(
+            stringResource(R.string.library_search),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LibrarySearchBar(
+    motion: Modifier,
+    query: String,
+    requestFocus: Boolean,
+    onFocusHandled: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val label = stringResource(R.string.library_search)
+    LaunchedEffect(requestFocus) {
+        if (requestFocus) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+            onFocusHandled()
+        }
+    }
+    SearchBarDefaults.InputField(
+        query = query,
+        onQueryChange = onQueryChange,
+        onSearch = {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        },
+        expanded = true,
+        // Search is a screen. Focus changes and IME dismissal do not navigate away.
+        onExpandedChange = {},
+        modifier = Modifier.fillMaxWidth().zIndex(1f)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .then(motion)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .focusRequester(focusRequester)
+            .semantics { contentDescription = label },
+        placeholder = { Text(label) },
+        leadingIcon = {
+            Icon(painterResource(R.drawable.ic_search), contentDescription = null)
+        },
+        trailingIcon = {
+            Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
+                if (query.isNotEmpty()) {
+                    TextButton(onClick = { onQueryChange("") }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        Text(stringResource(R.string.library_clear_search), maxLines = 1)
+                    }
+                } else {
+                    IconButton(onClick = onBack) {
+                        Icon(painterResource(R.drawable.ic_close_search), stringResource(R.string.library_close_search))
+                    }
+                }
+            }
+        },
+    )
+}

@@ -86,6 +86,66 @@ class PdfPixelSlotTest {
         } finally { connection.close() }
     }
 
+    @Test fun legacyCapacityQueueAndCancellation() {
+        assumeTrue(Build.VERSION.SDK_INT in 26..28)
+        val context = runner.targetContext
+        val file = File.createTempFile("capacity", ".pdf", context.cacheDir)
+        runner.context.assets.open("text.pdf").use { input -> file.outputStream().use(input::copyTo) }
+        val pool = Executors.newSingleThreadExecutor()
+        val sessions = mutableListOf<RemotePdfSession>()
+        fun open(signal: CancellationSignal = CancellationSignal()) = RemotePdfSession.open(context,
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), signal)
+        try {
+            repeat(4) { sessions += open() }
+            assertEquals(4, sessions.map { it.parserUid }.toSet().size)
+            val cancel = CancellationSignal()
+            val waiting = pool.submit<RemotePdfSession> { open(cancel) }
+            Thread.sleep(300)
+            assertFalse(waiting.isDone)
+            cancel.cancel()
+            assertThrows(java.util.concurrent.ExecutionException::class.java) { waiting.get(2, TimeUnit.SECONDS) }
+            val next = pool.submit<RemotePdfSession> { open() }
+            Thread.sleep(300)
+            assertFalse(next.isDone)
+            sessions.removeAt(0).close()
+            next.get(12, TimeUnit.SECONDS).use { replacement ->
+                assertFalse(sessions.any { it.parserUid == replacement.parserUid })
+                replacement.renderPage(0, 306).recycle()
+            }
+            android.util.Log.i("KanaIsolation", "capacity=4 queued=true cancelled=true recovered=true")
+        } finally {
+            sessions.forEach { it.close() }
+            pool.shutdownNow()
+            file.delete()
+        }
+    }
+
+    @Test fun pressureDefersPrefetchBeforeVisiblePage() {
+        val context = runner.targetContext
+        val file = File.createTempFile("pressure", ".pdf", context.cacheDir)
+        val holds = mutableListOf<Closeable>()
+        try {
+            runner.context.assets.open("text.pdf").use { input -> file.outputStream().use(input::copyTo) }
+            RemotePdfSession.open(context, ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY),
+                CancellationSignal()).use { doc ->
+                val page = doc.renderPage(0, 306)
+                while (true) holds += HostPixels.reserve(1024 * 1024, optional = true) ?: break
+                assertThrows(PixelPressure::class.java) { doc.renderPage(0, 612, optional = true) }
+                val visible = doc.renderPage(0, 612)
+                assertEquals(792, visible.height)
+                while (true) holds += HostPixels.reserve(1024 * 1024) ?: break
+                assertThrows(PixelPressure::class.java) { doc.renderPage(0, 612) }
+                HostPixels.recycle(visible)
+                HostPixels.recycle(page)
+                doc.renderPage(0, 612).recycle()
+                android.util.Log.i("KanaIsolation", "prefetchDeferred=true visibleAdmitted=true pressureRejected=true")
+            }
+        } finally {
+            holds.forEach { it.close() }
+            file.delete()
+        }
+    }
+
     @Test fun concurrentDocumentsKeepIndependentPixelsAndCancellation() {
         val pool = Executors.newFixedThreadPool(2)
         val context = runner.targetContext

@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/white"/>
+    <foreground android:drawable="@drawable/kana_perf_foreground"/>
+    <monochrome android:drawable="@drawable/kana_perf_foreground"/>
+</adaptive-icon>

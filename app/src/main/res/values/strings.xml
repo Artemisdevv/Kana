@@ -117,7 +117,7 @@
     <string name="library_sort_largest">Largest first</string>
     <string name="library_search">Search library</string>
     <string name="library_close_search">Close library search</string>
-    <string name="library_clear_search">Clear search</string>
+    <string name="library_clear_search">Clear</string>
     <string name="library_no_search_results">No matching books</string>
     <string name="library_no_search_results_hint">Try a different title or author.</string>
     <string name="library_total_count">%1$d</string>
@@ -241,6 +241,7 @@
     <string name="last_read">Last read %1$s, %2$s</string>
     <string name="reading_now">Reading Now</string>
     <string name="recently_read">Recently</string>
+    <string name="continue_reading">Continue reading &#x2192;</string>
     <string name="continue_book">Continue</string>
     <string name="progress_unavailable">Progress unavailable</string>
     <string name="history_today">Today</string>

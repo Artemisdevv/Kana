@@ -844,6 +844,12 @@ internal class LibraryRepository(
 
     suspend fun sourceHints() = dao.sourceHints().mapTo(hashSetOf()) { it.filename to it.bytes }
 
+    suspend fun newFolderBooks(tree: Uri, discovery: Discovery, progress: (ScanCounts) -> Unit): Discovery =
+        discovery.newBooks(dao.files(), open = { book ->
+            val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, book.id)
+            context.contentResolver.openInputStream(uri) ?: throw BookFailure(BookProblem.Unreadable)
+        }, progress = progress)
+
     suspend fun importFolder(
         tree: Uri, books: Sequence<FolderBook>,
         onOperation: (filename: String, converting: Boolean) -> Unit,

@@ -19,7 +19,9 @@ import com.artemis.ebookreader.pdf.reader.PdfReadingPosition
 import com.artemis.ebookreader.data.preferences.ApplicationThemeSettings
 import com.artemis.ebookreader.data.preferences.DictionarySettings
 import com.artemis.ebookreader.data.preferences.LibraryLayoutSettings
+import com.artemis.ebookreader.data.preferences.PaginationWorkerSettings
 import com.artemis.ebookreader.data.preferences.ReaderAppearanceSettings
+import com.artemis.ebookreader.data.preferences.paginationWorkerStore
 import com.artemis.ebookreader.data.preferences.UpdateSettings
 import com.artemis.ebookreader.data.preferences.readerAppearanceStore
 import com.artemis.ebookreader.data.update.AndroidUpdatePackageInfo
@@ -57,6 +59,7 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
     val readerAppearance by lazy { ReaderAppearanceSettings(settingsStore, scope) }
     val appAppearance by lazy { ApplicationThemeSettings(settingsStore, scope) }
     val libraryLayout by lazy { LibraryLayoutSettings(settingsStore, scope) }
+    val paginationWorkerSettings by lazy { PaginationWorkerSettings(paginationWorkerStore, scope) }
     val offlineDictionary by lazy { OfflineDictionary(this) }
     val dictionarySettings by lazy { DictionarySettings(settingsStore, scope) }
     private val startedReaders = mutableSetOf<ReaderActivity>()

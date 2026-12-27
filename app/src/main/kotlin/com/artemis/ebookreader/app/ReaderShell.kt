@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -48,6 +49,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -74,6 +78,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -101,6 +106,8 @@ import com.artemis.ebookreader.feature.library.LibrarySelectionToolbar
 import com.artemis.ebookreader.feature.library.createExportDocument
 import com.artemis.ebookreader.feature.library.LibraryScreen
 import com.artemis.ebookreader.feature.library.LibrarySearchBar
+import com.artemis.ebookreader.feature.library.LibrarySearchPill
+import com.artemis.ebookreader.feature.library.librarySearchMotion
 import com.artemis.ebookreader.feature.library.LibraryScrollReveal
 import com.artemis.ebookreader.feature.library.LibrarySortButton
 import com.artemis.ebookreader.feature.library.LibraryViewModel
@@ -141,6 +148,7 @@ internal fun ReaderShell(
     val pageTransition = rememberTransition(pageMotion, label = "Settings navigation")
     LaunchedEffect(settingsPage) { pageMotion.animateTo(settingsPage) }
     var historySearch by rememberSaveable { mutableStateOf<String?>(null) }
+    val screenState = rememberSaveableStateHolder()
     var librarySearch by rememberSaveable { mutableStateOf<String?>(null) }
     var requestLibrarySearchFocus by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -152,6 +160,7 @@ internal fun ReaderShell(
     }
     fun closeLibrarySearch() {
         dismissLibrarySearchInput()
+        screenState.removeState("library-search")
         librarySearch = null
     }
     var showLibraryLayout by rememberSaveable { mutableStateOf(false) }
@@ -166,7 +175,6 @@ internal fun ReaderShell(
     var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
     val libraryLayout by library.layout.collectAsStateWithLifecycle()
     val libraryReveals = remember { LibraryScrollReveal() }
-    val screenState = rememberSaveableStateHolder()
     val importing by library.importing.collectAsStateWithLifecycle()
     val message by library.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -223,6 +231,17 @@ internal fun ReaderShell(
                 addingBooks = false
                 scanning = true
             }
+        }
+    }
+    val emptyRefresh by folders.emptyRefresh.collectAsStateWithLifecycle()
+    emptyRefresh?.let { id ->
+        val text = stringResource(R.string.folder_no_new_books)
+        LaunchedEffect(id) {
+            if (id == folders.token) {
+                scanning = false
+                snackbar.showSnackbar(text, withDismissAction = true)
+            }
+            folders.emptyRefresh.compareAndSet(id, null)
         }
     }
     if (scanning) FolderScan(folders) { scanning = false }
@@ -283,11 +302,16 @@ internal fun ReaderShell(
 
     val screenHeader: @Composable (PrimaryDestination, SettingsPage?, String?) -> Unit = { destination, page, count ->
         TopAppBar(
+            expandedHeight = if (destination == PrimaryDestination.Library) 68.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
             windowInsets = WindowInsets(0, 0, 0, 0),
             title = {
                 val title = stringResource(page?.title ?: destination.title)
                 if (count == null) {
-                    Text(title)
+                    if (destination == PrimaryDestination.Home || destination == PrimaryDestination.Library) {
+                        Text(title, style = LocalTextStyle.current.copy(fontSize = 24.sp, lineHeight = 30.sp))
+                    } else {
+                        Text(title)
+                    }
                 } else {
                     Row(
                         Modifier.semantics(mergeDescendants = true) {},
@@ -296,6 +320,7 @@ internal fun ReaderShell(
                         Text(
                             title,
                             Modifier.alignByBaseline().weight(1f, fill = false),
+                            style = LocalTextStyle.current.copy(fontSize = 24.sp, lineHeight = 30.sp),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -318,20 +343,6 @@ internal fun ReaderShell(
             },
             actions = {
                 if (destination == PrimaryDestination.Library) {
-                    val searching = librarySearch != null
-                    IconButton(onClick = {
-                        if (librarySearch == null) {
-                            librarySearch = ""
-                            requestLibrarySearchFocus = true
-                        } else {
-                            closeLibrarySearch()
-                        }
-                    }) {
-                        Icon(
-                            painterResource(if (searching) R.drawable.ic_close_search else R.drawable.ic_search),
-                            stringResource(if (searching) R.string.library_close_search else R.string.library_search),
-                        )
-                    }
                     LibrarySortButton(library)
                     IconButton(onClick = { showLibraryLayout = true }) {
                         Icon(painterResource(R.drawable.ic_grid), stringResource(R.string.library_layout))
@@ -353,6 +364,8 @@ internal fun ReaderShell(
         )
     }
 
+    val searchingLibrary = selectedDestination == PrimaryDestination.Library && librarySearch != null
+    val libraryControlOffset = Modifier.offset { IntOffset(0, 2) }
     val railSpace = RailWidth + RailMargin * 2
     val safeInsets = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
@@ -367,7 +380,7 @@ internal fun ReaderShell(
         val splitSettings = !archivePage && wide && paneDirective.maxHorizontalPartitions >= 2 &&
             maxWidth - railSpace - safeHorizontal >= 800.dp
         Scaffold(
-            modifier = if (wide && !archivePage) {
+            modifier = if (wide && !archivePage && !searchingLibrary) {
                 Modifier.windowInsetsPadding(safeInsets.only(WindowInsetsSides.Start)).padding(start = railSpace)
             } else {
                 Modifier
@@ -378,13 +391,13 @@ internal fun ReaderShell(
                     librarySearch == null && library.selection.collectAsStateWithLifecycle().value == null &&
                     library.bulkProgress.collectAsStateWithLifecycle().value == null
                 ) {
-                    FloatingActionButton(onClick = { addingBooks = true }) {
+                    FloatingActionButton(onClick = { addingBooks = true }, modifier = libraryControlOffset) {
                         Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_books_title))
                     }
                 }
             },
             bottomBar = {
-                if (!wide && !archivePage) PrimaryNavigationBar(selectedDestination, selectDestination)
+                if (!wide && !archivePage && !searchingLibrary) PrimaryNavigationBar(selectedDestination, selectDestination)
             },
         ) { contentPadding ->
             val framePadding = PaddingValues(
@@ -505,13 +518,17 @@ internal fun ReaderShell(
                                                         .transitionInput(active),
                                                 ) {
                                                     if (bookId == null) {
-                                                        screenState.SaveableStateProvider("library-books") {
+                                                        val query = librarySearch
+                                                        val searchMotion = librarySearchMotion(query != null)
+                                                        // Keep the unfiltered grid/list anchor while results scroll independently.
+                                                        val stateKey = if (query == null) "library-books" else "library-search"
+                                                        screenState.SaveableStateProvider(stateKey) {
                                                             LibraryScreen(
                                                                 library = library,
                                                                 layout = libraryLayout,
                                                                 bottomPadding = bottomPadding,
                                                                 wide = wide,
-                                                                searchQuery = librarySearch,
+                                                                searchQuery = query,
                                                                 active = active,
                                                                 reveals = libraryReveals,
                                                                 folders = folders,
@@ -524,6 +541,16 @@ internal fun ReaderShell(
                                                                 header = { count, selection, selectableIds ->
                                                                     if (selection == null) {
                                                                         screenHeader(destination, null, count)
+                                                                        if (query != null) {
+                                                                            LibrarySearchBar(
+                                                                                motion = searchMotion,
+                                                                                query = query,
+                                                                                requestFocus = requestLibrarySearchFocus && active,
+                                                                                onFocusHandled = { requestLibrarySearchFocus = false },
+                                                                                onQueryChange = { if (librarySearch != null) librarySearch = it },
+                                                                                onBack = { closeLibrarySearch() },
+                                                                            )
+                                                                        }
                                                                     } else {
                                                                         LibrarySelectionToolbar(library, selection, selectableIds, librarySearch) {
                                                                             if (library.requestBulkExport(selection, librarySearch)) {
@@ -535,13 +562,13 @@ internal fun ReaderShell(
                                                                             }
                                                                         }
                                                                     }
-                                                                    LibrarySearchBar(
-                                                                        query = librarySearch,
-                                                                        requestFocus = requestLibrarySearchFocus && active,
-                                                                        onFocusHandled = { requestLibrarySearchFocus = false },
-                                                                        onQueryChange = { if (librarySearch != null) librarySearch = it },
-                                                                    )
                                                                     LibraryBulkStatus(library)
+                                                                },
+                                                                searchPill = { modifier ->
+                                                                    LibrarySearchPill(modifier.then(libraryControlOffset).then(searchMotion)) {
+                                                                        librarySearch = ""
+                                                                        requestLibrarySearchFocus = true
+                                                                    }
                                                                 },
                                                                 onBookAction = { entry, action ->
                                                                     val id = entry.book.bookId
@@ -654,7 +681,7 @@ internal fun ReaderShell(
                 }
             }
         }
-        if (wide && !archivePage) {
+        if (wide && !archivePage && !searchingLibrary) {
             FloatingNavigationRail(
                 selected = selectedDestination,
                 onSelect = selectDestination,

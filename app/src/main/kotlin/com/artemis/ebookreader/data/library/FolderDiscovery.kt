@@ -5,7 +5,10 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import com.artemis.ebookreader.data.storage.BookTooLarge
+import com.artemis.ebookreader.data.storage.copyAndHash
 import java.io.IOException
+import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
@@ -23,6 +26,47 @@ internal data class ScanCounts(
 )
 
 internal data class Discovery(val books: List<FolderBook>, val counts: ScanCounts)
+
+// Refresh checks actual source bytes. A filename/size match is only a hint for manual scans.
+internal suspend fun Discovery.newBooks(
+    library: List<ImportedFile>,
+    open: (FolderBook) -> InputStream,
+    progress: (ScanCounts) -> Unit = {},
+): Discovery {
+    val context = coroutineContext
+    val seen = hashSetOf<String>()
+    for (asset in library) {
+        seen.add(asset.sha256)
+        asset.sourceSha256?.let(seen::add)
+    }
+    val fresh = mutableListOf<FolderBook>()
+    var skipped = counts.skipped
+    var inaccessible = counts.inaccessible
+    fun current() = counts.copy(found = fresh.size, skipped = skipped, inaccessible = inaccessible)
+    for ((index, book) in books.withIndex()) {
+        context.ensureActive()
+        if (index % 16 == 0) progress(current())
+        val content = try {
+            open(book).use { copyAndHash(it) { context.ensureActive() } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: BookTooLarge) {
+            skipped++
+            continue
+        } catch (_: Exception) {
+            context.ensureActive()
+            inaccessible++
+            continue
+        }
+        if (content.size == 0L || !seen.add(content.sha256)) {
+            skipped++
+        } else {
+            fresh.add(book.copy(possibleMatch = false))
+        }
+    }
+    context.ensureActive()
+    return Discovery(fresh, current())
+}
 
 internal fun interface Children {
     suspend fun read(id: String, visit: (String?, String?, Boolean, Long?) -> Boolean)

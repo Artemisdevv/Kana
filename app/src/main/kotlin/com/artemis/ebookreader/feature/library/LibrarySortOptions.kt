@@ -2,15 +2,18 @@ package com.artemis.ebookreader.feature.library
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -20,8 +23,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,19 +55,26 @@ import com.artemis.ebookreader.data.preferences.BookDisplayName
 import com.artemis.ebookreader.data.preferences.LibrarySortBy
 import com.artemis.ebookreader.data.preferences.LibrarySortOrder
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibrarySortButton(library: LibraryViewModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(painterResource(R.drawable.ic_sort), stringResource(R.string.library_sort))
-        }
-        DropdownMenu(
-            expanded = expanded,
+    IconButton(onClick = { expanded = true }) {
+        Icon(painterResource(R.drawable.ic_sort), stringResource(R.string.library_sort))
+    }
+    if (expanded) {
+        ModalBottomSheet(
             onDismissRequest = { expanded = false },
-            modifier = Modifier.width(304.dp),
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            LibrarySortOptions(library)
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                Text(
+                    stringResource(R.string.library_sort),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                LibrarySortOptions(library)
+            }
         }
     }
 }
@@ -147,11 +155,11 @@ internal fun FileTypeGroup(included: Set<BookFormat>, onChange: (BookFormat, Boo
     val minWidth = with(density) { sizes.maxOf { it.width }.toDp() + 24.dp }
     val height = with(density) { maxOf(48.dp, sizes.maxOf { it.height }.toDp() + 12.dp) }
     val gap = 3.dp
-    // DropdownMenu requires intrinsic measurements. Observe the actual width without subcomposition.
-    var available by remember { mutableStateOf(272.dp - gap * 2) }
-    Box(Modifier.width(272.dp).background(colors.surfaceContainerHighest,
-        RoundedCornerShape(height / 2 + gap)).padding(gap)
-        .onSizeChanged { available = with(density) { it.width.toDp() } }) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().background(colors.surfaceContainerHighest, RoundedCornerShape(height / 2 + gap))
+            .padding(gap),
+    ) {
+        val available = maxWidth
         val columns = ((available + gap) / (minWidth + gap)).toInt().coerceIn(1, 3)
         val rows = (labels.size + columns - 1) / columns
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {

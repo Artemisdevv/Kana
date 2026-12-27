@@ -18,3 +18,8 @@ rootProject.name = "EBookReader"
 include(":app", ":book-formats")
 include(":reader-pdf")
 
+
+if (providers.gradleProperty("readiumSnapshot").isPresent) {
+    include(":readium-pagination")
+    project(":readium-pagination").projectDir = file("tools/readium-pagination")
+}

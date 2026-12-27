@@ -1,11 +1,79 @@
 package com.artemis.ebookreader.data.library
 
+import com.artemis.ebookreader.data.storage.BookTooLarge
+import com.artemis.ebookreader.data.storage.copyAndHash
 import com.artemis.ebookreader.feature.library.*
+import java.io.IOException
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class FolderDiscoveryTest {
+    @Test fun refreshUsesContentForMovedConvertedAndRepeatedBooks() = runBlocking {
+        fun digest(content: String) = copyAndHash(content.byteInputStream()).sha256
+        val library = listOf(
+            ImportedFile(digest("old"), "epub", 3, "PRESENT"),
+            ImportedFile(digest("converted"), "fb2", 9, "PRESENT", digest("source"), 6),
+        )
+        val scan = discover("root", Children { _, visit ->
+            visit("old", "renamed.epub", false, null)
+            visit("source", "moved.fb2", false, 6)
+            visit("converted", "reading.epub", false, 9)
+            visit("new", "same.epub", false, 3)
+            visit("copy", "other.epub", false, null)
+        }, known = setOf("same.epub" to 3L))
+        val fresh = scan.newBooks(library, { book ->
+            (if (book.id == "copy") "new" else book.id).byteInputStream()
+        })
+        assertEquals(listOf("new"), fresh.books.map { it.id })
+        assertFalse(fresh.books.single().possibleMatch)
+        assertEquals(1, fresh.counts.found)
+        assertEquals(4, fresh.counts.skipped)
+        assertEquals(5, scan.books.size)
+        assertTrue(scan.books[3].possibleMatch)
+        val review = FolderStep.Review(fresh.counts, FolderSelection(fresh.books), refresh = true)
+        assertFalse(review.emptyRefresh)
+        assertFalse(review.busy)
+        assertEquals(1, review.selection.count)
+    }
+
+    @Test fun duplicateOnlyRefreshSkipsReviewButManualEmptyScanDoesNot() = runBlocking {
+        val scan = discover("root", Children { _, visit -> visit("1", "renamed.pdf", false, null) })
+        val digest = copyAndHash("existing".byteInputStream()).sha256
+        val fresh = scan.newBooks(listOf(ImportedFile(digest, "pdf", 8, "PRESENT")), { "existing".byteInputStream() })
+        assertEquals(0, fresh.counts.found)
+        val selection = FolderSelection(fresh.books)
+        assertTrue(FolderStep.Review(fresh.counts, selection, refresh = true).emptyRefresh)
+        assertFalse(FolderStep.Review(fresh.counts, selection).emptyRefresh)
+    }
+
+    @Test fun refreshSkipsUnreadableEmptyAndOversizedFilesAndPropagatesCancellation() = runBlocking {
+        val scan = discover("root", Children { _, visit ->
+            for (id in 1..4) visit(id.toString(), "$id.epub", false, null)
+        })
+        val fresh = scan.newBooks(emptyList(), { book ->
+            when (book.id) {
+                "1" -> throw IOException()
+                "2" -> throw BookTooLarge()
+                "3" -> "".byteInputStream()
+                else -> "readable".byteInputStream()
+            }
+        })
+        assertEquals(listOf("4"), fresh.books.map { it.id })
+        assertEquals(1, fresh.counts.inaccessible)
+        assertEquals(2, fresh.counts.skipped)
+        var opened = 0
+        try {
+            scan.newBooks(emptyList(), {
+                opened++
+                throw CancellationException()
+            })
+            fail("Refresh swallowed cancellation")
+        } catch (_: CancellationException) {
+            assertEquals(1, opened)
+        }
+    }
+
     @Test fun disabledPdfDiscoveryCountsSkippedFilesWithoutHidingOtherBooks() = runBlocking {
         val children = Children { _, visit ->
             visit("1", "book.PDF", false, 12)

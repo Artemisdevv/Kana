@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -175,8 +176,10 @@ internal fun BookCover(
         modifier.size(width, width / aspectRatio)
     }
     val coverModifier = motion?.applyTo(sizedModifier, hasImage = coverImage != null) ?: sizedModifier
+    val gridImage = coverImage.takeIf { format != null }
+    val backing = if (gridImage == null) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     Box(
-        coverModifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.secondaryContainer),
+        coverModifier.clip(MaterialTheme.shapes.small).background(backing),
         contentAlignment = Alignment.Center,
     ) {
         Crossfade(coverImage, animationSpec = Motion.standard(Motion.Panel), label = "Book cover") { image ->
@@ -193,33 +196,38 @@ internal fun BookCover(
             }
         }
         if (format != null) {
-            Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.25f)
-                .drawWithCache {
-                    val height = minOf(size.height, 42.dp.toPx())
-                    val top = size.height - height
-                    // Keep contrast at the label while softening the fade above it.
-                    val label = (1f - 11.dp.toPx() / height).coerceAtLeast(.5f)
-                    val shade = Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        label * .35f to Color.Black.copy(alpha = .08f),
-                        label * .75f to Color.Black.copy(alpha = .37f),
-                        label to Color.Black.copy(alpha = .54f),
-                        1f to Color.Black.copy(alpha = .60f),
-                        startY = top, endY = size.height,
-                    )
-                    onDrawBehind {
-                        drawRect(shade, topLeft = Offset(0f, top))
-                    }
-                })
-            BasicText(
-                text = remember(format) { format.extension.uppercase() },
-                modifier = Modifier.align(AbsoluteAlignment.BottomRight).padding(horizontal = 7.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = Color.White, fontWeight = FontWeight.Medium, lineHeight = 1.em,
-                ),
-                autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 11.sp, stepSize = 1.sp),
-                maxLines = 1,
-            )
+            // Match the centered Fit rectangle without changing the image or its grid slot.
+            val bounds = if (gridImage == null) Modifier.fillMaxSize()
+                else Modifier.aspectRatio(gridImage.width.toFloat() / gridImage.height)
+            Box(bounds) {
+                Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.25f)
+                    .drawWithCache {
+                        val height = minOf(size.height, 42.dp.toPx())
+                        val top = size.height - height
+                        // Keep contrast at the label while softening the fade above it.
+                        val label = (1f - 11.dp.toPx() / height).coerceAtLeast(.5f)
+                        val shade = Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            label * .35f to Color.Black.copy(alpha = .08f),
+                            label * .75f to Color.Black.copy(alpha = .37f),
+                            label to Color.Black.copy(alpha = .54f),
+                            1f to Color.Black.copy(alpha = .60f),
+                            startY = top, endY = size.height,
+                        )
+                        onDrawBehind {
+                            drawRect(shade, topLeft = Offset(0f, top))
+                        }
+                    })
+                BasicText(
+                    text = remember(format) { format.extension.uppercase() },
+                    modifier = Modifier.align(AbsoluteAlignment.BottomRight).padding(horizontal = 7.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color.White, fontWeight = FontWeight.Medium, lineHeight = 1.em,
+                    ),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 11.sp, stepSize = 1.sp),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

@@ -47,7 +47,12 @@ internal sealed interface FolderStep {
     data object Interrupted : FolderStep
     data object Unavailable : FolderStep
     data class Scanning(val counts: ScanCounts) : FolderStep
-    class Review(val counts: ScanCounts, val selection: FolderSelection, val retryCount: Int? = null) : FolderStep
+    class Review(
+        val counts: ScanCounts, val selection: FolderSelection, val retryCount: Int? = null,
+        val refresh: Boolean = false,
+    ) : FolderStep {
+        val emptyRefresh get() = refresh && selection.books.isEmpty()
+    }
     data class Importing(
         val total: Int, val summary: ImportSummary, val filename: String? = null, val converting: Boolean = false,
     ) : FolderStep
@@ -96,6 +101,7 @@ internal class FolderSession(private val app: EBookReaderApplication) {
     val entry = step.map { it.entryLabel }.distinctUntilChanged()
     val open = MutableStateFlow<String?>(null)
     val stopping = MutableStateFlow(false)
+    val emptyRefresh = MutableStateFlow<String?>(null)
     private var job: Job? = null
     private var pending: (suspend () -> FolderStep)? = null
     private var interrupted = false
@@ -155,6 +161,7 @@ internal class FolderSession(private val app: EBookReaderApplication) {
 
     private fun begin(initial: FolderStep, work: suspend () -> FolderStep): Boolean {
         if (step.value.busy || app.ready.value != true) return false
+        emptyRefresh.value = null
         token = UUID.randomUUID().toString()
         alerts.clear()
         stopping.value = false
@@ -210,6 +217,7 @@ internal class FolderSession(private val app: EBookReaderApplication) {
             notifier.cancel()
             val final = when {
                 interrupted -> FolderStep.Interrupted
+                result is FolderStep.Review && result.emptyRefresh -> FolderStep.Choose
                 result is FolderStep.Finished -> result.copy(entries = rows)
                 else -> result
             }
@@ -233,6 +241,9 @@ internal class FolderSession(private val app: EBookReaderApplication) {
                     stopping.value = false
                     step.value = final
                     alerts.complete(id, final)
+                    if (final == FolderStep.Choose && result is FolderStep.Review && result.emptyRefresh) {
+                        emptyRefresh.value = id
+                    }
                 }
             }
         }
@@ -271,10 +282,10 @@ internal class FolderSession(private val app: EBookReaderApplication) {
         val current = step.value
         if (!current.allowsRescan(canRetry)) return
         if (current is FolderStep.Finished) dismiss()
-        scan(uri)
+        scan(uri, refresh = true)
     }
 
-    fun scan(uri: Uri) {
+    fun scan(uri: Uri, refresh: Boolean = false) {
         if (step.value.busy) return
         if (!DocumentsContract.isTreeUri(uri) || uri.authority.isNullOrBlank()) {
             tree = Uri.EMPTY
@@ -300,13 +311,16 @@ internal class FolderSession(private val app: EBookReaderApplication) {
                 } catch (_: RuntimeException) {
                     // Session-only providers can still be scanned.
                 }
-                val known = repository.sourceHints()
+                val known = if (refresh) emptySet() else repository.sourceHints()
                 val result = discover(DocumentsContract.getTreeDocumentId(uri), TreeChildren(resolver, uri), known, PdfCapability.available) {
-                    step.value = FolderStep.Scanning(it)
+                    step.value = FolderStep.Scanning(if (refresh) it.copy(found = 0) else it)
                 }
-                val selection = FolderSelection(result.books)
+                val review = if (refresh) repository.newFolderBooks(uri, result) {
+                    step.value = FolderStep.Scanning(it)
+                } else result
+                val selection = FolderSelection(review.books)
                 retry?.let(selection::restoreSelection)
-                FolderStep.Review(result.counts, selection, retry?.size)
+                FolderStep.Review(review.counts, selection, retry?.size, refresh)
             }
         }
     }

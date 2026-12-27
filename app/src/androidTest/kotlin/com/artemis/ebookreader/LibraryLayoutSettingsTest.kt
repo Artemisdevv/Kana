@@ -5,7 +5,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
@@ -100,7 +100,7 @@ class LibraryLayoutSettingsTest {
                 activity.setContent {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
                         EBookReaderTheme {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.width(272.dp), contentAlignment = Alignment.Center) {
                                 FileTypeGroup(included.value) { format, checked ->
                                     included.value = if (checked) included.value + format else included.value - format
                                 }
