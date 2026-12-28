@@ -90,7 +90,7 @@ internal fun JsonObject.externalIdentities(history: Boolean, referenceCount: Int
 internal data class VerifiedBackup(
     val created: Long, val version: String, val categories: Set<Category>, val rows: BackupRows,
     val reader: JsonObject, val settings: JsonObject, val pdf: JsonObject,
-    val directory: Directory, val manifestHash: String, val recordCount: Int,
+    val directory: Directory, val manifestHash: String, val recordCount: Int, val covers: Map<String, Part> = emptyMap(),
 )
 
 internal class RecordReader(
@@ -149,6 +149,7 @@ internal class RecordReader(
         val files = Category.FILES in categories
         val expected = (categories - Category.FILES).mapTo(mutableSetOf()) { "data/${it.name.lowercase()}.ndjson" }
         val assets = linkedMapOf<String, ImportedFile>()
+        val covers = linkedMapOf<String, Part>()
         val sources = mutableMapOf<String, ImportedFile>()
         val publications = mutableMapOf<String, ImportedFile>()
         for (element in m.getValue("books").jsonArray) {
@@ -180,6 +181,7 @@ internal class RecordReader(
             }
             val originalAvailable = included(original)
             val available = normalized?.let { included(it) } ?: originalAvailable
+            val bookId = b.id("bookId")
             val generation = b.longOrNull("converterVersion")
             val spine = b.opt("spineHash")
             require(spine == null || Sha256Pattern.matches(spine))
@@ -190,9 +192,16 @@ internal class RecordReader(
                 if (available) "PRESENT" else "MISSING", original.digest("sha256").takeIf { converted },
                 if (converted) original.longOrNull("size") ?: original.opt("path")?.let { directory.entries.getValue(it).size }
                 else null, generation?.toInt(), originalAvailable, spine)
-            require(assets.put(b.id("bookId"), asset) == null)
+            require(assets.put(bookId, asset) == null)
             require(sources.getOrPut(asset.sourceSha256 ?: asset.sha256) { asset } == asset &&
                 publications.getOrPut(asset.sha256) { asset } == asset) { "Conflicting publication identities" }
+            val cover = b["cover"]?.takeUnless { it == JsonNull }?.jsonObject
+            if (cover != null && runCatching { included(cover) }.getOrDefault(false)) {
+                val digest = cover.digest("sha256")
+                val size = cover.num("size")
+                val part = Part(digest, "jpg", size, asset.sha256)
+                if (validJpeg(File(folder, digest), size)) covers[bookId] = part
+            }
         }
         if (files || assets.isNotEmpty()) expected += "data/catalog.ndjson"
         require(expected == indexed.map { it.path }.toSet()) { "Missing or unreferenced backup entries" }
@@ -284,7 +293,17 @@ internal class RecordReader(
         val settings = if (Category.SETTINGS in categories) single("settings") else empty
         return VerifiedBackup(m.num("createdAt"), m.str("kanaVersion"), categories, rows,
             reader?.getValue("reader")?.jsonObject ?: empty, settings, reader?.getValue("pdf")?.jsonObject ?: empty,
-            directory, hash, count).also { it.validatePreferences() }
+            directory, hash, count, covers).also { it.validatePreferences() }
+    }
+
+    private fun validJpeg(file: File, expectedSize: Long): Boolean {
+        if (!file.isFile || expectedSize !in 4..(4L shl 20) || file.length() != expectedSize) return false
+        return runCatching {
+            java.io.RandomAccessFile(file, "r").use { input ->
+                input.readUnsignedByte() == 0xff && input.readUnsignedByte() == 0xd8 &&
+                    input.seek(expectedSize - 2).let { input.readUnsignedByte() == 0xff && input.readUnsignedByte() == 0xd9 }
+            }
+        }.getOrDefault(false)
     }
 
     private fun Collection<Payload>.dropLastEntries() = toList().dropLast(2)

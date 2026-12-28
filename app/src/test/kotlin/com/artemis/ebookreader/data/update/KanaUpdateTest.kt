@@ -129,6 +129,40 @@ class KanaUpdateTest {
         assertNull(GithubReleases(FixtureHttp({ _, _ -> "[]".toByteArray() })).latest(2, 36))
     }
 
+    @Test fun installedNotesFetchCacheOfflineAndManualInstall() = runBlocking {
+        val directory = folder.newFolder()
+        val remote = testRelease.copy(notes = "## GitHub notes\n- A release feature")
+        var requests = 0
+        val online = FixtureHttp({ _, api ->
+            assertTrue(api)
+            requests++
+            "[${testReleaseJson(remote)}]".toByteArray()
+        })
+        val files = UpdateFiles(directory, FixturePackages(), online)
+        val resolver = InstalledReleaseNotes(GithubReleases(online), files)
+        assertEquals(remote.notes, resolver.get(remote.version))
+        assertEquals(1, requests)
+        assertEquals(remote.notes, files.cachedNotes(remote.version))
+        assertEquals(remote.notes, InstalledReleaseNotes(
+            GithubReleases(FixtureHttp({ _, _ -> throw IOException("offline") })), files,
+        ).get(remote.version))
+        assertEquals(1, requests)
+
+        val manualVersion = "1.2.0"
+        val manualFiles = UpdateFiles(folder.newFolder(), FixturePackages(), online)
+        assertEquals(remote.notes, InstalledReleaseNotes(GithubReleases(online), manualFiles).get(manualVersion))
+        assertEquals(remote.notes, manualFiles.cachedNotes(manualVersion))
+    }
+
+    @Test fun installedNotesMissDoesNotInventRelease() = runBlocking {
+        val resolver = InstalledReleaseNotes(
+            GithubReleases(FixtureHttp({ _, _ -> "[]".toByteArray() })),
+            UpdateFiles(folder.newFolder(), FixturePackages(), FixtureHttp({ _, _ -> "[]".toByteArray() })),
+        )
+        assertNull(resolver.get("9.9.9"))
+        assertNull(resolver.get("legacy"))
+    }
+
     @Test fun verifiesPackageIdentityAndDigest() {
         val packages = FixturePackages()
         val good = checkNotNull(packages.candidate)
@@ -154,6 +188,7 @@ class KanaUpdateTest {
         }, testRelease.size)
         val completed = UpdateFiles(directory, packages, http).download(testRelease) {}
         val restarted = UpdateFiles(directory, packages, http)
+        assertEquals(testRelease.notes, restarted.cachedNotes(testRelease.version))
         assertEquals(testRelease, restarted.recover())
         assertEquals(completed, restarted.installable(testRelease))
         assertEquals(4, packages.inspections)

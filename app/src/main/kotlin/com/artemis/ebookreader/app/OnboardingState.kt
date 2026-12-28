@@ -23,6 +23,8 @@ internal enum class SetupStep {
     }
 }
 
+internal fun SetupStep.afterRestoreInBackground() = if (this == SetupStep.Restore) SetupStep.Done else this
+
 internal fun initialSetup(saved: String?, installed: Long, updated: Long, existingData: Boolean): SetupStep =
     when {
         saved != null -> SetupStep.entries.find { it.name == saved } ?: SetupStep.Done

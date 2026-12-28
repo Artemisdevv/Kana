@@ -63,6 +63,12 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
     private val mutableReaderActive = MutableStateFlow(false)
     val readerActive = mutableReaderActive.asStateFlow()
     val installedReleases by lazy { com.artemis.ebookreader.data.update.InstalledReleases(this) }
+    val installedNotes by lazy {
+        val http = GithubUpdateHttp()
+        com.artemis.ebookreader.data.update.InstalledReleaseNotes(
+            GithubReleases(http), UpdateFiles(File(filesDir, UpdateFiles.directoryName), AndroidUpdatePackageInfo(this), http),
+        )
+    }
     val updateAlerts by lazy { UpdateNotifications(this) }
     val updates by lazy {
         val packages = AndroidUpdatePackageInfo(this)
