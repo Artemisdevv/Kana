@@ -181,12 +181,29 @@ class ConversionCorrectnessTest {
             mobi("missing", "<p>Heading</p>" + """<img src="resource00009.png"/>""".repeat(3)) {}
         }
         assertEquals(ConversionProblem.ContentLoss, repeated.problem)
+        assertEquals(ConversionDetail.RepeatedMissingResources, repeated.detail)
         val figure = assertThrows(ConversionFailure::class.java) {
             mobi("figure", """<figure><img src="resource00009.png"/><figcaption>Map</figcaption></figure>""") {}
         }
         assertEquals(ConversionProblem.ContentLoss, figure.problem)
+        assertEquals(ConversionDetail.EssentialResource, figure.detail)
         mobi("decorative", "<p>Body</p>" + """<img alt="" src="resource00009.png"/>""".repeat(4)) {
             assertEquals("Body", it.xml("chapter-1.xhtml").elements("p").single().textContent)
+        }
+    }
+
+    @Test fun denseMarkupRetainsItsProcessingLimits() {
+        val cases = listOf(
+            "<p id='a' class='b'>A</p>".repeat(32769) to ConversionDetail.MarkupAttributes,
+            "<br/>".repeat(100001) to ConversionDetail.MarkupTags,
+            "<p " + "x='y' ".repeat(65) + ">A</p>" to ConversionDetail.AttributesPerTag,
+        )
+        for ((body, expected) in cases) {
+            val failure = assertThrows(ConversionFailure::class.java) {
+                mobi("dense", body, variant = 0) {}
+            }
+            assertEquals(ConversionProblem.Limit, failure.problem)
+            assertEquals(expected, failure.detail)
         }
     }
 

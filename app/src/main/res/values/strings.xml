@@ -117,7 +117,7 @@
     <string name="library_sort_largest">Largest first</string>
     <string name="library_search">Search library</string>
     <string name="library_close_search">Close library search</string>
-    <string name="library_clear_search">Clear search</string>
+    <string name="library_clear_search">Clear</string>
     <string name="library_no_search_results">No matching books</string>
     <string name="library_no_search_results_hint">Try a different title or author.</string>
     <string name="library_total_count">%1$d</string>
@@ -216,7 +216,7 @@
     <string name="book_imported">Book added to Library</string>
     <string name="book_duplicate">This book is already in your Library</string>
     <string name="book_relinked">Book file restored</string>
-    <string name="book_unsupported">Choose an EPUB, FB2, FB2.ZIP, MOBI, AZW3 or PDF file.</string>
+    <string name="book_unsupported">Choose an EPUB, FB2, FB2.ZIP, MOBI or AZW3 file.</string>
     <string name="book_pdf_corrupt">This PDF could not be read. Try importing another copy.</string>
     <string name="book_pdf_password">This PDF requires a password. Import an unlocked copy.</string>
     <string name="library_pdf_page_count">Pages</string>
@@ -229,6 +229,7 @@
     <string name="reader_external_pdf_history_summary">Remember PDFs opened from other apps in your reading history.</string>
     <string name="history_external_pdf_unavailable">Open this PDF again from its source to restore access.</string>
     <string name="book_corrupt">This book could not be read. Try importing another copy.</string>
+    <string name="book_unsafe">This book contains unsafe archive paths or content and cannot be opened.</string>
     <string name="book_protected">This book is copy-protected. Choose a DRM-free edition.</string>
     <string name="book_too_large">This book exceeds the supported size limit.</string>
     <string name="book_unreadable">Could not access this book. Check the file and available device storage.</string>
@@ -240,6 +241,7 @@
     <string name="last_read">Last read %1$s, %2$s</string>
     <string name="reading_now">Reading Now</string>
     <string name="recently_read">Recently</string>
+    <string name="continue_reading">Continue reading &#x2192;</string>
     <string name="continue_book">Continue</string>
     <string name="progress_unavailable">Progress unavailable</string>
     <string name="history_today">Today</string>
@@ -278,8 +280,9 @@
     <string name="backup_group">Backup</string>
     <string name="restore_group">Restore</string>
     <string name="backup_info">Information</string>
+    <string name="restore_config">Restore backup</string>
     <string name="backup_config">Create backup</string>
-    <string name="backup_categories">Include in backup</string>
+    <string name="backup_categories">Included in your backup</string>
     <string name="restore_categories">Restore categories</string>
     <string name="restore_mode">Restore mode</string>
     <string name="restore_verified">Verified backup</string>

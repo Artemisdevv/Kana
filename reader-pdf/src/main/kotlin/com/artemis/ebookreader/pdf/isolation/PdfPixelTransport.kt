@@ -13,10 +13,25 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+// Os.fcntlInt only became public in API 30. Keep the same kernel checks on
+// earlier devices without relying on hidden APIs or accepting writable inputs.
+@androidx.annotation.Keep
+private object LegacyDescriptor {
+    init { System.loadLibrary("kana_descriptor") }
+    external fun flags(fd: Int, nonBlocking: Boolean): Int
+}
+
+private fun ParcelFileDescriptor.flags(nonBlocking: Boolean = false): Int {
+    if (android.os.Build.VERSION.SDK_INT < 30) return LegacyDescriptor.flags(fd, nonBlocking)
+    val flags = Os.fcntlInt(fileDescriptor, OsConstants.F_GETFL, 0)
+    if (nonBlocking) Os.fcntlInt(fileDescriptor, OsConstants.F_SETFL, flags or OsConstants.O_NONBLOCK)
+    return flags
+}
+
 internal fun ParcelFileDescriptor.verifyDocument() {
     val fd = fileDescriptor
     Wire.checkDescriptor(
-        Os.fcntlInt(fd, OsConstants.F_GETFL, 0), OsConstants.O_ACCMODE, OsConstants.O_RDONLY,
+        flags(), OsConstants.O_ACCMODE, OsConstants.O_RDONLY,
         OsConstants.S_ISREG(Os.fstat(fd).st_mode),
     )
 }
@@ -33,7 +48,7 @@ internal class Pipe(end: ParcelFileDescriptor, writing: Boolean, private val can
 
     init {
         require(OsConstants.S_ISFIFO(Os.fstat(file).st_mode))
-        Os.fcntlInt(file, OsConstants.F_SETFL, Os.fcntlInt(file, OsConstants.F_GETFL, 0) or OsConstants.O_NONBLOCK)
+        end.flags(nonBlocking = true)
     }
 
     private fun ready() {
@@ -107,8 +122,10 @@ internal fun DataOutputStream.pixels(bitmap: Bitmap, slot: PdfPixelSlot?) {
     }
 }
 
-internal fun DataInputStream.pixels(width: Int, height: Int, slot: PdfPixelSlot? = null): Bitmap {
-    val (w, h) = Wire.pixelHeader(this, width, height)
+internal fun DataInputStream.pixels(
+    width: Int, height: Int, slot: PdfPixelSlot? = null, tolerance: Int = 0,
+): Bitmap {
+    val (w, h) = Wire.pixelHeader(this, width, height, tolerance)
     val shared = Wire.shared(readInt(), slot != null, Wire.bytes(w, h))
     val bitmap = allocatePixels(w, h)
     try {

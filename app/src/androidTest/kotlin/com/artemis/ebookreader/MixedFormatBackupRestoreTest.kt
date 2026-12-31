@@ -58,6 +58,85 @@ class MixedFormatBackupRestoreTest {
     private fun shelfBySourceName(shelf: List<ShelfBook>, sourceName: String): ShelfBook =
         shelf.first { it.book.sourceName == sourceName }
 
+    @Test fun reopenPdfAfterLegacyBackup() = runBlocking {
+        org.junit.Assume.assumeTrue(com.artemis.ebookreader.pdf.PdfCapability.available)
+        val archive = File(context.cacheDir, "pdf-return.kanabk")
+        val target = newLibrary()
+        try {
+            val result = target.library.restoreOperation().restore(
+                BackupInput { archive.inputStream() }, RestoreOptions(Category.full, replace = false))
+            assertTrue(result.toString(), result is RestoreResult.Success)
+            val dao = target.db.libraryDao()
+            val book = dao.library().first().single { it.format == "pdf" }.book
+            val checkpoint = "pdf:1:1:0.5:0.5:1.0"
+            assertEquals(checkpoint, dao.readingState(book.bookId)?.locator)
+            assertEquals(checkpoint, dao.bookmarks(book.bookId).first().single().locator)
+            assertEquals(checkpoint, target.library.detachedPdfs().first().single().checkpoint)
+            val file = File(target.root, "books/${book.assetSha256}.pdf")
+            assertArrayEquals(assetBytes("text.pdf"), file.readBytes())
+            com.artemis.ebookreader.pdf.PdfiumDocumentOpener().open(context, android.net.Uri.fromFile(file)).use {
+                assertEquals(2, it.pageCount)
+                it.renderPage(1, 306).recycle()
+            }
+        } finally {
+            closeLib(target)
+        }
+    }
+
+    @Test fun pdfTransferAcrossCapabilityBoundary() = runBlocking {
+        val archive = File(context.cacheDir, "pdf-transfer.kanabk")
+        val legacy = android.os.Build.VERSION.SDK_INT < 26
+        val source = newLibrary()
+        try {
+            val dao = source.db.libraryDao()
+            val pdf = assetBytes("text.pdf")
+            val checkpoint = "pdf:1:1:0.5:0.5:1.0"
+            if (!legacy) {
+                assertEquals(ImportResult.Added, source.library.importBook("text.pdf") { pdf.inputStream() })
+                val book = dao.library().first().single().book
+                dao.insertReadingState(ReadingState(book.bookId, 100, 100, checkpoint))
+                dao.saveBookmark(Bookmark("pdf-mark", book.bookId, "page-2", checkpoint, null, null, 50, 1, null, null))
+                dao.saveExternalPdfReading(ExternalPdfReading("content://example/document", "External", 80, checkpoint, 2, false))
+            } else {
+                val failure = runCatching { source.library.importBook("text.pdf") { pdf.inputStream() } }.exceptionOrNull()
+                assertEquals(com.artemis.ebookreader.publication.BookProblem.PdfUnavailable,
+                    (failure as com.artemis.ebookreader.publication.BookFailure).problem)
+                val discovery = discover("root", Children { _, visit ->
+                    visit("a", "text.PDF", false, 12)
+                    visit("b", "alice.epub", false, 30)
+                }, pdfAvailable = com.artemis.ebookreader.pdf.PdfCapability.available)
+                assertEquals(1, discovery.counts.skippedPdfs)
+                assertEquals("alice.epub", discovery.books.single().name)
+                val explanation = context.getString(R.string.folder_pdf_skipped, discovery.counts.skippedPdfs)
+                assertTrue(explanation.contains("Android 8.0"))
+                android.util.Log.i("KanaIsolation", explanation)
+                assertEquals(ImportResult.Added, source.library.importBook("alice.epub") { assetBytes("alice.epub").inputStream() })
+                source.library.openBook(dao.library().first().single().book.bookId).use {
+                    assertTrue(it.publication.readingOrder.isNotEmpty())
+                }
+                val result = source.library.restoreOperation().restore(
+                    BackupInput { archive.inputStream() }, RestoreOptions(Category.full, replace = false))
+                assertTrue(result.toString(), result is RestoreResult.Success)
+                val book = dao.library().first().single { it.format == "pdf" }.book
+                assertEquals(2, book.pdfPageCount)
+                assertEquals(checkpoint, dao.readingState(book.bookId)?.locator)
+                assertEquals(checkpoint, dao.bookmarks(book.bookId).first().single().locator)
+                assertEquals(checkpoint, source.library.detachedPdfs().first().single().checkpoint)
+                assertArrayEquals(pdf, File(source.root, "books/${book.assetSha256}.pdf").readBytes())
+                assertTrue(runCatching { source.library.importedPdf(book.bookId) }.isFailure)
+            }
+            val output = if (legacy) File(context.cacheDir, "pdf-return.kanabk") else archive
+            val result = source.library.backupOperation().run(object : BackupDestination {
+                override fun open() = output.outputStream()
+                override fun remove() = output.delete()
+            }, Category.full)
+            assertTrue(result.toString(), result is BackupResult.Success)
+            pdfClient.verify()
+        } finally {
+            closeLib(source)
+        }
+    }
+
     @Test
     fun mixedFormatBackupRestoreRoundTrip() = runBlocking {
         val source = newLibrary()

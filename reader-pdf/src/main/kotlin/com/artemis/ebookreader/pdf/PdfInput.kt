@@ -36,6 +36,7 @@ internal object PdfInput {
     }
 
     fun open(context: Context, uri: Uri, external: Boolean, signal: CancellationSignal): ParcelFileDescriptor {
+        PdfCapability.requireAvailable()
         val descriptor = acquire(context, uri, external, signal)
         val observation = observing.get()
         if (observation?.signal === signal) {

@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.data.backup
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import com.artemis.ebookreader.data.backup.ProcessDeathInjector
 import com.artemis.ebookreader.data.library.BackupRows
 import com.artemis.ebookreader.data.library.Book
@@ -40,6 +41,7 @@ internal data class RestorePreview(
     val changedExisting: Int = 0,
     val conflictCounts: Map<String, Int> = emptyMap(),
     val formatVersion: Int = 1, val verified: Boolean = true,
+    val originals: Int = 0, val positions: Int = 0, val hasReaderPreferences: Boolean = false, val hasAppPreferences: Boolean = false,
 )
 
 internal sealed interface RestoreResult {
@@ -53,6 +55,7 @@ internal interface RestoreStore {
     val books: File
     val journal: RestoreJournal
     val gate: Mutex
+    fun coverFile(publicationDigest: String): File = File(books.parentFile, "book-covers/$publicationDigest.jpg")
     fun free(): Long = journal.root.usableSpace
     fun sync(directory: File)
     fun stamp(file: File): Any?
@@ -64,7 +67,11 @@ internal interface RestoreStore {
     suspend fun preferences(changes: PreferenceChanges)
 }
 
-internal class RestoreOperation(private val store: RestoreStore, private val limits: ReadLimits = ReadLimits()) {
+internal class RestoreOperation(
+    private val store: RestoreStore,
+    private val limits: ReadLimits = ReadLimits(),
+    private val onApplied: () -> Unit = {},
+) {
     private val journal get() = store.journal
     private val cancelled = AtomicBoolean()
     fun cancel() = cancelled.set(true)
@@ -121,7 +128,10 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
                         check(plan.before.revision() == request.reviewedRevision) { "Library changed since confirmation" }
                     val preview = preview(backup, plan, request)
                     journal.prepare(backup, request)
-                    check(store.free() >= RestoreJournal.RESERVE + metadataSize(backup) * 2) { "Insufficient database space" }
+                    val coverBytes = plan.installs.filter { it.coverFor != null }.sumOf { it.bytes ?: 0L }
+                    check(store.free() >= RestoreJournal.RESERVE + metadataSize(backup) * 2 + coverBytes) {
+                        "Insufficient restore space"
+                    }
                     report(status.copy(stage = RestoreStage.COMMITTING))
                     withContext(NonCancellable) {
                         commit(backup, request, plan, stamps, false)
@@ -174,13 +184,13 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
         val valid = mutableMapOf<Part, Long?>()
         val plan = backup.plan(snapshot, options, { part ->
             valid.getOrPut(part) {
-                val file = File(store.books, part.filename)
+                val file = part.coverFor?.let(store::coverFile) ?: File(store.books, part.filename)
                 stamps[file] = store.stamp(file)
                 if (stamps[file] == null) null else verifiedLength(file, part.digest, ::checkActive)
             }
         }, ::checkActive)
         if (staging && Category.FILES in options.categories) {
-            require(plan.installs.distinctBy { it.digest }.size == plan.installs.size) { "Ambiguous object roles" }
+            require(plan.installs.distinctBy { it.coverFor ?: "book:${it.filename}" }.size == plan.installs.size) { "Ambiguous object roles" }
             store.validate(backup, ::checkActive)
         }
         return plan to stamps
@@ -197,9 +207,19 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
         store.exclusive {
             journal.mutations.decision {
                 check(stamps.all { (file, stamp) -> stamp == store.stamp(file) }) { "Book files changed. Inspect again." }
-                if (plan.installs.isNotEmpty()) {
+                val bookInstalls = plan.installs.filter { it.coverFor == null }
+                val coverDirectories = (plan.installs.filter { it.coverFor != null }
+                    .map { store.coverFile(checkNotNull(it.coverFor)).parentFile!! } +
+                    if (replay && Category.FILES in options.categories) backup.covers.values.map {
+                        store.coverFile(checkNotNull(it.coverFor)).parentFile!!
+                    } else emptyList()).distinct()
+                if (bookInstalls.isNotEmpty()) {
                     check(store.books.isDirectory || store.books.mkdirs())
                     store.sync(store.books.parentFile!!)
+                }
+                for (directory in coverDirectories) {
+                    check(directory.isDirectory || directory.mkdirs())
+                    store.sync(directory.parentFile!!)
                 }
                 store.transaction(plan, options.categories) { after ->
                     val revision = after.revision(replay && journal.legacyRevision())
@@ -212,16 +232,27 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
                     }
                     report(status.copy(stage = RestoreStage.PUBLISHING, cancellable = false))
                     var published = 0
-                    for (part in plan.installs) {
+                    for (part in plan.installs.sortedBy { if (it.coverFor == null) 1 else 0 }) {
                         val staged = File(journal.root, part.digest)
-                        check(staged.renameTo(File(store.books, part.filename))) { "Cannot publish verified book" }
+                        if (part.coverFor == null) {
+                            check(staged.renameTo(File(store.books, part.filename))) { "Cannot publish verified book" }
+                        } else {
+                            val destination = store.coverFile(part.coverFor)
+                            val temporary = File(journal.root, "cover-${part.coverFor}.part")
+                            staged.inputStream().use { input ->
+                                java.io.FileOutputStream(temporary).use { output -> input.copyTo(output); output.fd.sync() }
+                            }
+                            if (destination.exists()) check(destination.delete()) { "Cannot replace thumbnail" }
+                            check(temporary.renameTo(destination)) { "Cannot publish thumbnail" }
+                        }
                         published++
                         if (published == 1) if (com.artemis.ebookreader.BuildConfig.DEBUG) ProcessDeathInjector.hit(ProcessDeathInjector.Point.FIRST_RENAME)
                         if (published == plan.installs.size) if (com.artemis.ebookreader.BuildConfig.DEBUG) ProcessDeathInjector.hit(ProcessDeathInjector.Point.FINAL_RENAME)
                     }
                     // The previous process may have completed every rename without syncing it.
                     if (plan.installs.isNotEmpty() || replay && Category.FILES in options.categories && store.books.isDirectory) {
-                        store.sync(store.books)
+                        if (bookInstalls.isNotEmpty() || replay && store.books.isDirectory) store.sync(store.books)
+                        for (directory in coverDirectories) store.sync(directory)
                         if (com.artemis.ebookreader.BuildConfig.DEBUG) ProcessDeathInjector.hit(ProcessDeathInjector.Point.DIRECTORY_SYNC)
                     }
                 }
@@ -237,6 +268,7 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
     private suspend fun applyPreferences(backup: VerifiedBackup, options: RestoreOptions) {
         report(status.copy(stage = RestoreStage.PREFERENCES, cancellable = false))
         store.preferences(backup.preferences(options))
+        onApplied()
         report(status.copy(stage = RestoreStage.CLEANUP))
     }
 
@@ -263,7 +295,7 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
             if (!journal.applied) {
                 if (revision == journal.before()) {
                     val plan = backup.plan(local, options, { part ->
-                        val target = File(store.books, part.filename)
+                        val target = part.coverFor?.let(store::coverFile) ?: File(store.books, part.filename)
                         if (store.stamp(target) == null) null else verifiedLength(target, part.digest) {}
                     })
                     for (part in plan.installs) checkNotNull(verifiedLength(File(journal.root, part.digest), part.digest) {})
@@ -293,12 +325,12 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
             if (missingOriginals + missingPublications > 0) add("Some files were missing during export.")
             if (Category.HISTORY in options.categories && rows.external.isNotEmpty()) {
                 val unknown = rows.external.count { it.contentIdentity == null }
-                if (unknown < rows.external.size) add("Choose matching external PDFs in Backup & restore to reconnect saved positions.")
+                if (PdfCapability.available && unknown < rows.external.size) add("Choose matching external PDFs in Backup & restore to reconnect saved positions.")
                 if (unknown > 0) add("$unknown external PDFs lack fingerprints. Their saved positions will remain separate.")
             }
             if (b.unsupportedKeys().isNotEmpty())
                 add("Unsupported preferences will be ignored.")
-            if (plan.installs.isNotEmpty()) add("Publication contents will be checked during restore.")
+            if (plan.installs.isNotEmpty()) add("Book files and available covers will be checked during restore.")
         }
         val previousIds = plan.before.books.mapTo(hashSetOf()) { it.bookId }
         val changedIds = buildSet {
@@ -323,6 +355,12 @@ internal class RestoreOperation(private val store: RestoreStore, private val lim
                     it.bookId in plan.scope && assets[it.assetSha256]?.state == "MISSING"
                 }
             },
+            originals = if (files) rows.assets.count { it.originalAvailable } else 0,
+            positions = if (Category.PROGRESS in b.categories) rows.states.count {
+                it.locator != null || it.progression != null || it.section != null || it.positionUpdatedAt != null
+            } + rows.unresolved.size else 0,
+            hasReaderPreferences = b.reader.isNotEmpty() || b.pdf.isNotEmpty(),
+            hasAppPreferences = b.settings.isNotEmpty(),
             savedBookmarks = plan.changes.bookmarks.count { !it.locationKey.startsWith("unresolved:") },
             savedHighlights = plan.changes.highlights.count { !it.rangeKey.startsWith("unresolved:") },
             targets = if (options.replace) plan.before.books.filter { it.bookId in plan.scope } else emptyList(),

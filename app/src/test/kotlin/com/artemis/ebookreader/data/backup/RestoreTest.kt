@@ -2,6 +2,7 @@ package com.artemis.ebookreader.data.backup
 
 import com.artemis.ebookreader.data.library.*
 import java.io.*
+import java.security.MessageDigest
 import java.util.zip.ZipFile
 import com.artemis.ebookreader.app.completionTime
 import com.artemis.ebookreader.app.exportIssue
@@ -51,6 +52,14 @@ class RestoreTest {
         temp.newFile().also { file ->
             file.outputStream().buffered().use { ArchiveWriter(it, categories, Compression.BALANCED, {}, {}).write(data, "test") }
         }
+
+    private fun withCover(data: Snapshot, bytes: ByteArray): Snapshot {
+        val book = data.rows.books.first()
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+        val file = temp.newFile().apply { writeBytes(bytes) }
+        val part = Part(digest, "jpg", bytes.size.toLong(), book.assetSha256)
+        return data.copy(pins = data.pins + (part.filename to file), covers = mapOf(book.bookId to part))
+    }
 
     private fun File.source() = BackupInput {
         object : FilterInputStream(inputStream()) {
@@ -118,6 +127,39 @@ class RestoreTest {
             if (result is RestoreResult.Failure) throw result.cause
             return result as RestoreResult.Success
         }
+    }
+
+    @Test fun onboardingRestoreMarkerRequiresAppliedData() = runBlocking {
+        val file = archive()
+        for (options in listOf(full, RestoreOptions(setOf(Category.PROGRESS)))) {
+            val store = Store()
+            var applied = 0
+            val operation = RestoreOperation(store, onApplied = { applied++ })
+            operation.inspect(file.source(), options.categories)
+            assertEquals(0, applied)
+            assertTrue(operation.restore(file.source(), options) is RestoreResult.Success)
+            assertEquals(1, applied)
+        }
+        val store = Store().apply { fault = "preferences" }
+        var applied = 0
+        val operation = RestoreOperation(store, onApplied = { applied++ })
+        assertTrue(operation.restore(file.source(), full) is RestoreResult.Failure)
+        assertEquals(0, applied)
+        assertEquals(Recovery.COMPLETED, operation.recover())
+        assertEquals(1, applied)
+    }
+
+    @Test fun restorePublishesValidCoverAndIgnoresInvalidCover() = runBlocking {
+        val book = sample().rows.books.first()
+        val cover = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 1, 2, 0xff.toByte(), 0xd9.toByte())
+        val store = Store()
+        store.apply(archive(withCover(sample(), cover)))
+        assertArrayEquals(cover, store.coverFile(book.assetSha256).readBytes())
+
+        val invalid = byteArrayOf(1, 2, 3, 4, 5, 6)
+        val invalidStore = Store()
+        invalidStore.apply(archive(withCover(sample(), invalid)))
+        assertFalse(invalidStore.coverFile(book.assetSha256).exists())
     }
 
     @Test fun queuedAndFreshMutationsStayClosedUntilRecoveryCompletes() = runBlocking {

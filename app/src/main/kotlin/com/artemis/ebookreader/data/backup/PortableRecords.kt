@@ -80,12 +80,12 @@ internal fun Snapshot.records(category: Category): Sequence<JsonObject> = sequen
     }
 }
 
-internal data class Part(val digest: String, val extension: String, val bytes: Long?) {
+internal data class Part(val digest: String, val extension: String, val bytes: Long?, val coverFor: String? = null) {
     val filename get() = "$digest.$extension"
     val path get() = "objects/$digest"
 }
 
-internal data class CatalogEntry(val book: Book, val asset: ImportedFile) {
+internal data class CatalogEntry(val book: Book, val asset: ImportedFile, val cover: Part? = null) {
     val original = Part(asset.sourceSha256 ?: asset.sha256, asset.sourceExtension,
         if (asset.sourceSha256 == null) asset.byteLength else asset.sourceBytes)
     val normalized = asset.sourceSha256?.let { Part(asset.sha256, "epub", asset.byteLength) }
@@ -95,6 +95,7 @@ internal data class CatalogEntry(val book: Book, val asset: ImportedFile) {
         "bookId" to book.bookId, "format" to asset.format, "converterVersion" to asset.converterVersion,
         "spineHash" to asset.spineHash, "original" to original.describe(status(original)),
         "normalized" to normalized?.let { it.describe(status(it)) },
+        "cover" to cover?.let { it.describe(status(it)) },
     )
 
     private fun Part.describe(state: String) = record(

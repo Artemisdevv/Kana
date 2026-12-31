@@ -1,0 +1,4 @@
+<resources>
+    <string name="folder_formats">EPUB, PDF, FB2, FB2.ZIP, MOBI and AZW3</string>
+    <string name="book_unsupported">Choose an EPUB, FB2, FB2.ZIP, MOBI, AZW3 or PDF file.</string>
+</resources>

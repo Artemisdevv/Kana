@@ -19,7 +19,9 @@ import com.artemis.ebookreader.pdf.reader.PdfReadingPosition
 import com.artemis.ebookreader.data.preferences.ApplicationThemeSettings
 import com.artemis.ebookreader.data.preferences.DictionarySettings
 import com.artemis.ebookreader.data.preferences.LibraryLayoutSettings
+import com.artemis.ebookreader.data.preferences.PaginationWorkerSettings
 import com.artemis.ebookreader.data.preferences.ReaderAppearanceSettings
+import com.artemis.ebookreader.data.preferences.paginationWorkerStore
 import com.artemis.ebookreader.data.preferences.UpdateSettings
 import com.artemis.ebookreader.data.preferences.readerAppearanceStore
 import com.artemis.ebookreader.data.update.AndroidUpdatePackageInfo
@@ -46,6 +48,7 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
 
     // Recovery alone uses the underlying preferences store directly.
     private val settingsStore by lazy { library.mutations.protect(readerAppearanceStore) }
+    val folders by lazy { com.artemis.ebookreader.feature.library.FolderSession(this) }
     val archives by lazy { Archives(this) }
     val ready = MutableStateFlow<Boolean?>(null)
     suspend fun awaitLibrary() {
@@ -56,11 +59,20 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
     val readerAppearance by lazy { ReaderAppearanceSettings(settingsStore, scope) }
     val appAppearance by lazy { ApplicationThemeSettings(settingsStore, scope) }
     val libraryLayout by lazy { LibraryLayoutSettings(settingsStore, scope) }
+    val paginationWorkerSettings by lazy { PaginationWorkerSettings(paginationWorkerStore, scope) }
     val offlineDictionary by lazy { OfflineDictionary(this) }
     val dictionarySettings by lazy { DictionarySettings(settingsStore, scope) }
     private val startedReaders = mutableSetOf<ReaderActivity>()
     private val mutableReaderActive = MutableStateFlow(false)
     val readerActive = mutableReaderActive.asStateFlow()
+    val installedReleases by lazy { com.artemis.ebookreader.data.update.InstalledReleases(this) }
+    val installedNotes by lazy {
+        val http = GithubUpdateHttp()
+        com.artemis.ebookreader.data.update.InstalledReleaseNotes(
+            GithubReleases(http), UpdateFiles(File(filesDir, UpdateFiles.directoryName), AndroidUpdatePackageInfo(this), http),
+        )
+    }
+    val updateAlerts by lazy { UpdateNotifications(this) }
     val updates by lazy {
         val packages = AndroidUpdatePackageInfo(this)
         val http = GithubUpdateHttp()
@@ -115,10 +127,16 @@ internal class EBookReaderApplication : Application(), PdfReaderHost, PdfReaderT
         scope.launch {
             try {
                 archives.startup()
+                // Finish local initialization before setup can start a restore or import.
+                // Keep the potentially expensive audit off the ordinary launch path.
+                val settingUp = archives.onboarding.step.value != SetupStep.Done
+                if (settingUp) library.recover()
+                installedReleases.startup(settingUp)
+                folders.recover()
+                updateAlerts.observe()
                 ready.value = true
                 scope.launch { updates.startAutomaticCheck() }
-                // The ordinary library audit can hash every conversion. Keep it off the startup path.
-                try {
+                if (!settingUp) try {
                     library.recover()
                 } catch (cancelled: CancellationException) {
                     throw cancelled

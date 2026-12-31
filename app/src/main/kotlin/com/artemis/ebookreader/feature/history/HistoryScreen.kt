@@ -259,7 +259,7 @@ private fun HistoryRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BookCover(cover, available, Modifier.size(width = 48.dp, height = 68.dp))
+            BookCover(cover, available, Modifier.size(width = 60.dp, height = 84.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     name,

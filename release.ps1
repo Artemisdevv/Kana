@@ -42,7 +42,7 @@ $aapt = Join-Path $buildTools.FullName 'aapt.exe'
 $apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
 
 Write-Host "Building $apkName"
-& $gradleWrapper -p $root :app:testDebugUnitTest :app:assembleRelease --no-daemon --max-workers=1
+& $gradleWrapper -p $root :app:testDebugUnitTest :app:assembleRelease -PreadiumSnapshot=true --no-daemon --max-workers=1
 if ($LASTEXITCODE -ne 0) { throw 'Unit tests or release build failed.' }
 
 $output = Get-Content -LiteralPath (Join-Path $releaseOutput 'output-metadata.json') -Raw | ConvertFrom-Json

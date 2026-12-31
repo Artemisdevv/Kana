@@ -118,6 +118,12 @@ internal fun githubHttpProblem(status: Int, remaining: String?, retryAfter: Stri
     else UpdateProblem.Network
 
 internal class GithubReleases(private val http: UpdateHttp, private val timeoutMillis: Long = 30_000) {
+    suspend fun installed(version: String): KanaRelease? {
+        if (!Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(version)) return null
+        val pages = withTimeoutOrNull(timeoutMillis) { pages() } ?: throw UpdateException(UpdateProblem.Network)
+        return pages.flatMap(ReleasePage::releases).singleOrNull { it.version == version }
+    }
+
     suspend fun latest(installedCode: Long, sdk: Int): KanaRelease? {
         val pages = withTimeoutOrNull(timeoutMillis) { pages() } ?: throw UpdateException(UpdateProblem.Network)
         return selectRelease(pages, installedCode, sdk)

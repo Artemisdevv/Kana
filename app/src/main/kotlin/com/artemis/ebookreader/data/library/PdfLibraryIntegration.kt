@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.data.library
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -74,6 +75,7 @@ internal fun pdfPageProgress(checkpoint: String?, pageCount: Int?): PdfPageProgr
 class PdfShareProvider : FileProvider()
 
 internal enum class PdfLinkResult(val message: String) {
+    Unavailable("PDF support requires Android 8.0 or later."),
     Linked("PDF linked. Open it from History to resume."),
     Disabled("Enable External PDF history in PDF preferences before linking."),
     Conflict("This PDF already has local history. Both positions were kept."),
@@ -92,6 +94,7 @@ internal class PdfLibraryIntegration(
     private val historyGenerations = mutableMapOf<Uri, Long>()
 
     suspend fun relink(key: String, uri: Uri): PdfLinkResult = withContext(Dispatchers.IO) {
+        if (!PdfCapability.available) return@withContext PdfLinkResult.Unavailable
         if (!preferences.externalHistory) return@withContext PdfLinkResult.Disabled
         if (!key.startsWith(DetachedPrefix) || uri.scheme != "content" || uri.authority.isNullOrBlank())
             return@withContext PdfLinkResult.Failed
@@ -122,6 +125,7 @@ internal class PdfLibraryIntegration(
     }
 
     override suspend fun pdfReadingSession(bookId: String?, uri: Uri): PdfReadingSession? {
+        if (!PdfCapability.available) return null
         if (bookId != null) return importedSession(bookId)
         if (uri.scheme != ContentResolver.SCHEME_CONTENT && uri.scheme != ContentResolver.SCHEME_FILE) return null
         return historyGate.withLock {
@@ -155,6 +159,7 @@ internal class PdfLibraryIntegration(
     }
 
     override suspend fun isPdfInLibrary(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        if (!PdfCapability.available) return@withContext false
         val source = if (uri.scheme == ContentResolver.SCHEME_FILE) {
             ParcelFileDescriptor.AutoCloseInputStream(PdfiumDocumentOpener().openPublicPdf(context, uri))
         } else {

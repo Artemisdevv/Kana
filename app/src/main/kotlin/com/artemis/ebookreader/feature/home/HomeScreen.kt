@@ -24,8 +24,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.border
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -104,7 +105,7 @@ internal fun HomeScreen(library: LibraryViewModel, bottomPadding: Dp, wide: Bool
 
 @Composable
 private fun ReadingNow(book: ShelfBook, nameMode: BookDisplayName, library: LibraryViewModel, onOpen: (String) -> Unit) {
-    SectionHeading(stringResource(R.string.reading_now))
+    SectionHeading(stringResource(R.string.reading_now), Modifier.padding(bottom = 8.dp))
     AnimatedContent(
         targetState = book,
         contentKey = { it.book.bookId },
@@ -155,25 +156,29 @@ private fun SectionHeading(title: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun FeaturedBook(book: ShelfBook, nameMode: BookDisplayName, cover: File, onOpen: () -> Unit) {
-    Card(
-        onClick = onOpen,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-    ) {
+    val shape = MaterialTheme.shapes.medium
+    val bottomPadding = with(LocalDensity.current) { 10.dp - 2.toDp() }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable(onClick = onOpen)) {
+        Box(Modifier.matchParentSize().padding(top = 20.dp)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape))
         Row(
-            Modifier.padding(12.dp).height(IntrinsicSize.Min),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = bottomPadding).height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            BookCover(cover, book.available, Modifier.weight(0.39f).aspectRatio(2f / 3f))
-            Column(Modifier.weight(0.61f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+            BookCover(cover, book.available, Modifier.weight(0.35f).aspectRatio(2f / 3f))
+            Column(Modifier.weight(0.65f).fillMaxHeight().padding(top = 25.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     BookDetails(book, nameMode, featured = true)
                 }
                 Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     BookProgress(book)
-                    Button(onClick = onOpen, modifier = Modifier.align(Alignment.End).padding(top = 8.dp)) {
-                        Text(stringResource(R.string.continue_book))
-                    }
+                    Text(
+                        stringResource(R.string.continue_reading),
+                        modifier = Modifier.align(Alignment.End),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
@@ -184,7 +189,7 @@ private fun FeaturedBook(book: ShelfBook, nameMode: BookDisplayName, cover: File
 private fun BookDetails(book: ShelfBook, nameMode: BookDisplayName, featured: Boolean) {
     Text(
         book.book.displayName(nameMode) ?: stringResource(R.string.untitled_book),
-        style = if (featured) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+        style = if (featured) MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, lineHeight = 30.sp) else MaterialTheme.typography.titleMedium,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
     )

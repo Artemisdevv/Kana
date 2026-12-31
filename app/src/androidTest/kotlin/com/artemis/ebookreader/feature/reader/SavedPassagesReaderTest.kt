@@ -293,8 +293,10 @@ class SavedPassagesReaderTest {
             find(checkNotNull(early.record.excerpt))
             assertTrue(engine.savedPassagePages.value.isEmpty())
             assertEquals(null, pageLabelFor(checkNotNull(early.record.excerpt)))
-            // This fixture has a new asset digest. A normal run can persist its cold prefix.
-            startPageCount(engine, useCache = true)
+            // Count the first resource sequentially so the test can interrupt before the second completes.
+            await("reader ready to start the page-count worker") {
+                main { true.takeIf { engine.start(useCache = true, workerCount = 1) } }
+            }
             await("an incomplete cold map") {
                 main { engine.snapshot()?.takeIf { it.running && it.counts.size == 1 && it.total == null } }
             }

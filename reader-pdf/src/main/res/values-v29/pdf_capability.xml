@@ -1,0 +1,3 @@
+<resources>
+    <bool name="pdf_legacy_parser">false</bool>
+</resources>

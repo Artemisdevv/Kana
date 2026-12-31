@@ -40,8 +40,8 @@ android {
         applicationId = "com.artemis.ebookreader"
         minSdk = 24
         targetSdk = 36
-        versionCode = 11
-        versionName = "2.0.0"
+        versionCode = 14
+        versionName = "2.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -51,6 +51,7 @@ android {
     }
 
     sourceSets.getByName("androidTest").assets.srcDir("schemas")
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file(".gradle/pagination-validation-fixtures"))
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("build/mobi-fixtures"))
 
     compileOptions {
@@ -73,13 +74,20 @@ android {
         }
         create("performance") {
             initWith(buildTypes.getByName("release"))
-            applicationIdSuffix = ".performance"
+            applicationIdSuffix = ".debug"
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks.add("release")
+        }
+    }
+
+    sourceSets {
+        val readiumVariant = if (project.hasProperty("readiumSnapshot")) "readiumSnapshot" else "readiumStock"
+        named("main") {
+            kotlin.srcDirs("src/$readiumVariant/kotlin")
         }
     }
 }
@@ -131,7 +139,11 @@ dependencies {
     implementation(project(":book-formats"))
     implementation(libs.readium.shared)
     implementation(libs.readium.streamer)
-    implementation(libs.readium.navigator)
+    if (project.hasProperty("readiumSnapshot")) {
+        implementation(project(":readium-pagination"))
+    } else {
+        implementation(libs.readium.navigator)
+    }
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
     androidTestImplementation(libs.junit)

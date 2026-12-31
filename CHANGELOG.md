@@ -1,5 +1,32 @@
 # Kana changelog
 
+## v2.1.2
+
+Kana v2.1.2 combines the v2.1.0 UI, library, and pagination improvements with the v2.1.1 onboarding, backup, and release-notes updates.
+
+- Restored all v2.1.0 UI and library refinements: Home Reading Now card and cover protrusion, larger Home/Library titles and taller Library top bar, transparent grid cover backing, bottom-sheet sorting, floating scroll-aware Library search bar, larger History covers, and SHA-256 content-based pull-to-refresh for new books.
+- Restored v2.1.0 EPUB pagination worker scheduling and Readium snapshot pagination packaging (`-PreadiumSnapshot=true`), along with the `Kana Perf` build variant.
+- Kept all v2.1.1 additions: background onboarding restore navigating to Home, deduplicated book thumbnail backup and restore, and GitHub-sourced in-app release notes with local caching and bundled fallback.
+
+---
+
+## v2.1.0
+
+Kana v2.1.0 improves Library browsing, ebook reading, PDF reliability and backup recovery.
+
+- Refined Home Reading Now, Library covers and search, sorting controls, and History cover sizing.
+- Added Library pull-to-refresh discovery that excludes books already present by content, including renamed or moved copies. New books still require import confirmation.
+- Improved EPUB pagination worker scheduling and saved-passage location handling.
+- Improved PDF isolation and recovery. PDF support remains unavailable on Android 7.0 and 7.1.
+
+Install the signed APK over an existing Kana installation to update while retaining app data. Verify the APK with SHA-256 before installing.
+
+APK SHA-256: 46CE647CF937C10F78287923524CE6FA02640A0A5A2A85A747C391E866F916B8
+
+Dedicated older-device checks for background import, restored reader entry and timeout-to-retry recovery remain unverified.
+
+---
+
 ## v2.0.0
 
 A major update bringing more ebook formats, portable backups, a safer PDF reader and a significantly smaller app download.

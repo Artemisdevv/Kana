@@ -3,6 +3,7 @@ package com.artemis.ebookreader.feature.reader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.BroadcastReceiver
@@ -738,6 +739,7 @@ internal class ReaderActivity : FragmentActivity() {
         // Observe only for checkpointing. Readium remains the sole gesture handler.
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (reflowable) paginationEngine.onForegroundTouch(true)
                 touchStartX = event.x
                 touchStartY = event.y
                 holdingPageDrag = false
@@ -746,7 +748,10 @@ internal class ReaderActivity : FragmentActivity() {
                 val x = abs(event.x - touchStartX)
                 holdingPageDrag = x > touchSlop && x > abs(event.y - touchStartY)
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> holdingPageDrag = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                holdingPageDrag = false
+                if (reflowable) paginationEngine.onForegroundTouch(false)
+            }
         }
         return super.dispatchTouchEvent(event)
     }
@@ -1293,6 +1298,7 @@ internal class ReaderActivity : FragmentActivity() {
         }
 
         repositioning = true
+        paginationEngine.onForegroundLayout(true)
         try {
             val checkpoint = try {
                 rememberCustomizationCheckpoint(reader)
@@ -1305,6 +1311,7 @@ internal class ReaderActivity : FragmentActivity() {
             restoreCustomizationCheckpoint(reader, checkpoint, reader.settings.value.scroll)
         } finally {
             repositioning = false
+            paginationEngine.onForegroundLayout(false)
             // The engine's layout listener invalidates the old map only if the viewport changed.
             paginationEngine.requestStart()
             refreshBookmarkMatch()
@@ -1352,6 +1359,7 @@ internal class ReaderActivity : FragmentActivity() {
             return
         }
         repositioning = true
+        paginationEngine.onForegroundLayout(true)
         try {
             val checkpoint = rememberCustomizationCheckpoint(reader)
             val shouldScroll = updated.scroll || reader.settings.value.verticalText
@@ -1380,6 +1388,7 @@ internal class ReaderActivity : FragmentActivity() {
             restoreCustomizationCheckpoint(reader, checkpoint, shouldScroll)
         } finally {
             repositioning = false
+            paginationEngine.onForegroundLayout(false)
             paginationEngine.requestStart()
             refreshBookmarkMatch()
         }
@@ -1446,6 +1455,10 @@ internal class ReaderActivity : FragmentActivity() {
             initialPreferences = navigatorPreferences(),
             configuration = navigatorConfiguration(),
             listener = object : EpubNavigatorFragment.Listener {
+                override fun onJumpToLocator(locator: Locator) {
+                    if (reflowable) paginationEngine.onForegroundTurn()
+                }
+
                 override fun shouldFollowInternalLink(link: Link, context: HyperlinkNavigator.LinkContext?): Boolean {
                     readerNavigated()
                     return true
@@ -1491,6 +1504,7 @@ internal class ReaderActivity : FragmentActivity() {
                 ) return false
                 if (highlightMenu != null) closeHighlightMenu()
                 if (pageTurns.onTap(event)) {
+                    if (reflowable) paginationEngine.onForegroundTurn()
                     readerNavigated()
                     return true
                 }
@@ -1518,7 +1532,10 @@ internal class ReaderActivity : FragmentActivity() {
             override fun onKey(event: KeyEvent): Boolean {
                 if (showBookmarks) return true
                 val handled = pageTurns.onKey(event)
-                if (handled) readerNavigated()
+                if (handled) {
+                    if (reflowable) paginationEngine.onForegroundTurn()
+                    readerNavigated()
+                }
                 return handled
             }
         })
@@ -1730,9 +1747,15 @@ internal class ReaderActivity : FragmentActivity() {
 
     override fun onPause() {
         paginationEngine.stop("Reader paused")
+        paginationEngine.onForegroundPaused()
         unregisterBatteryReceiver()
         flush()
         super.onPause()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) paginationEngine.onMemoryPressure()
     }
 
     override fun onStop() {

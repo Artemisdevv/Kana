@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.feature.settings
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -7,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
@@ -93,18 +95,24 @@ internal enum class SettingsPage(
     Library(R.string.settings_library_preferences, R.string.settings_library_summary, R.drawable.ic_grid),
     Dictionary(R.string.dictionary_title, R.string.dictionary_settings_summary, R.drawable.ic_search),
     Backup(R.string.settings_backup, R.string.backup_summary, R.drawable.ic_settings_backup),
-    FullBackup(R.string.backup_config, R.string.backup_summary, R.drawable.ic_settings_backup),
-    DataBackup(R.string.backup_config, R.string.backup_summary, R.drawable.ic_settings_backup),
+    CreateBackup(R.string.backup_config, R.string.backup_summary, R.drawable.ic_settings_backup),
+    RestoreBackup(R.string.restore_config, R.string.backup_summary, R.drawable.ic_settings_backup),
     Storage(R.string.settings_storage, R.string.settings_storage_summary, R.drawable.ic_settings_storage),
     Updates(R.string.settings_updates_page, R.string.settings_updates_page_summary, R.drawable.ic_settings_updates),
     About(R.string.settings_about, R.string.settings_about_summary, R.drawable.ic_settings_info),
+    WhatsNew(R.string.update_whats_new, R.string.update_installed_label, R.drawable.ic_settings_updates),
     Licenses(R.string.settings_licenses, R.string.settings_licenses_summary, R.drawable.ic_settings_license),
+    ReaderAppearance(R.string.appearance, R.string.ebook_appearance_summary, R.drawable.ic_ebook_palette),
+    Typography(R.string.ebook_typography, R.string.ebook_typography_summary, R.drawable.ic_ebook_typography),
+    Spacing(R.string.ebook_spacing, R.string.ebook_spacing_summary, R.drawable.ic_ebook_align),
+    Behavior(R.string.reader_behavior, R.string.ebook_behavior_summary, R.drawable.ic_book),
     FontFamily(R.string.reader_font_family, R.string.reader_font_family_summary, R.drawable.ic_book);
 
     val parent: SettingsPage? get() = when (this) {
-        FullBackup, DataBackup -> Backup
-        Licenses -> About
-        FontFamily -> Reading
+        CreateBackup, RestoreBackup -> Backup
+        WhatsNew, Licenses -> About
+        FontFamily -> Typography
+        ReaderAppearance, Typography, Spacing, Behavior -> Reading
         else -> null
     }
 }
@@ -123,26 +131,31 @@ internal fun SettingsScreen(
     onShowUpdate: () -> Unit,
     importing: Boolean,
     onImportBook: () -> Unit,
+    onScan: () -> Unit,
     onBackground: () -> Unit = {},
     selectedPage: SettingsPage? = null,
     wide: Boolean = false,
 ) {
     val updaterStatus by updates.status.collectAsStateWithLifecycle()
     val updateIndicator = updaterStatus is UpdateStatus.Available || updaterStatus is UpdateStatus.Ready
-    if (page == SettingsPage.Reading) {
+    if (page == SettingsPage.Reading || page?.parent == SettingsPage.Reading) {
         ReadingPreferences(readerAppearance, scope, Modifier.fillMaxSize(), bottomPadding = bottomPadding,
-            onOpenFontFamily = { onOpenPage(SettingsPage.FontFamily) })
+            page = requireNotNull(page), onOpenPage = onOpenPage)
         return
     }
     if (page == SettingsPage.FontFamily) {
         FontFamilySettingsPage(readerAppearance, scope, bottomPadding)
         return
     }
+    if (page == SettingsPage.CreateBackup || page == SettingsPage.RestoreBackup) {
+        ArchiveSettings(page, onOpenPage, onBackground, Modifier.navigationBarsPadding())
+        return
+    }
     SettingsColumn(bottomPadding) {
         when (page) {
-            null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion, updateIndicator)
+            null -> SettingsLanding(selectedPage, onOpenPage, updates.installedVersion, updateIndicator, if (importing) null else onScan)
             SettingsPage.Appearance -> ApplicationAppearance(appAppearance, scope)
-            SettingsPage.Pdf -> PdfPreferences()
+            SettingsPage.Pdf -> if (PdfCapability.available) PdfPreferences() else Text(stringResource(com.artemis.ebookreader.pdf.R.string.pdf_unavailable))
             SettingsPage.Library -> {
                 SettingsGroup(R.string.library_layout) {
                     LibraryLayoutOptions(libraryLayout, library::setViewMode, library::setGridColumns, showDividers = true, wide = wide)
@@ -151,12 +164,18 @@ internal fun SettingsScreen(
                 SettingsGroup(R.string.library_sorting) { LibrarySortingOptions(library) }
             }
             SettingsPage.Dictionary -> DictionarySettingsPage()
-            SettingsPage.Backup, SettingsPage.FullBackup, SettingsPage.DataBackup -> ArchiveSettings(page, onOpenPage, onBackground)
+            SettingsPage.Backup -> ArchiveOverview(onOpenPage, onBackground)
+            SettingsPage.CreateBackup, SettingsPage.RestoreBackup -> Unit
             SettingsPage.Storage -> StorageSettings(importing, onImportBook)
             SettingsPage.Updates -> UpdateSettingsPage(updates, onShowUpdate)
             SettingsPage.About -> ApplicationInfo(updates.installedVersion, onOpenPage)
+            SettingsPage.WhatsNew -> {
+                SettingsBrand(updates.installedVersion)
+                InstalledNotes(updates.installedVersion)
+            }
             SettingsPage.Licenses -> OpenSourceLicenses()
-            SettingsPage.Reading -> Unit
+            SettingsPage.Reading, SettingsPage.ReaderAppearance, SettingsPage.Typography,
+            SettingsPage.Spacing, SettingsPage.Behavior -> Unit
         }
     }
 }
@@ -221,14 +240,16 @@ internal fun SettingsDivider() {
 }
 
 @Composable
-private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPage) -> Unit, version: String, updateIndicator: Boolean) {
+private fun SettingsLanding(selectedPage: SettingsPage?, onOpenPage: (SettingsPage) -> Unit, version: String, updateIndicator: Boolean, onScan: (() -> Unit)?) {
     SettingsBrand(version)
     SettingsPageGroup(R.string.settings_preferences_group,
         listOf(SettingsPage.Appearance, SettingsPage.Reading, SettingsPage.Pdf, SettingsPage.Library)
+            .filter { it != SettingsPage.Pdf || PdfCapability.available }
             .map { it.entry(onOpenPage) }, selectedPage)
     SettingsPageGroup(R.string.settings_data_group, listOf(
         SettingsPage.Storage.entry(onOpenPage),
         SettingsPage.Backup.entry(onOpenPage),
+        SettingsEntry(R.string.folder_title, R.string.folder_summary, R.drawable.ic_scan_folder, action = onScan),
     ), selectedPage)
     SettingsPageGroup(R.string.settings_general_group, listOf(
         SettingsPage.Dictionary.entry(onOpenPage), SettingsPage.Updates.entry(onOpenPage).copy(indicator = updateIndicator), SettingsPage.About.entry(onOpenPage),
@@ -418,6 +439,7 @@ private fun ApplicationInfo(version: String, onOpenPage: (SettingsPage) -> Unit)
         externalEntry(R.string.settings_github, R.string.settings_github_summary, R.drawable.ic_settings_code, SettingsLinks.repository),
         externalEntry(R.string.settings_issue, R.string.settings_issue_summary, R.drawable.ic_settings_issue, SettingsLinks.issues),
         externalEntry(R.string.settings_gpl, R.string.settings_copyright, R.drawable.ic_settings_license, SettingsLinks.license),
+        SettingsPage.WhatsNew.entry(onOpenPage),
         SettingsPage.Licenses.entry(onOpenPage),
     ))
 }
@@ -488,11 +510,12 @@ private fun OpenSourceLicenses() {
         }
     }
     selectedLicense?.let { license ->
-        val licenseText = remember(context, license.location) {
+        val unavailable = stringResource(R.string.settings_license_read_failed)
+        val licenseText = remember(context, license.location, unavailable) {
             try {
                 context.assets.open(license.location).bufferedReader().use { it.readText() }
             } catch (_: IOException) {
-                context.getString(R.string.settings_license_read_failed)
+                unavailable
             }
         }
         AlertDialog(

@@ -10,6 +10,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.LruCache
 import com.artemis.ebookreader.pdf.isolation.RemotePdfSession
+import com.artemis.ebookreader.pdf.isolation.HostPixels
+import com.artemis.ebookreader.pdf.isolation.PixelPressure
+import com.artemis.ebookreader.pdf.isolation.fitWidth
 import com.artemis.ebookreader.pdf.PdfDocumentSession
 import com.artemis.ebookreader.pdf.PdfPageSize
 import com.artemis.ebookreader.pdf.PdfiumDocumentOpener
@@ -48,7 +51,7 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
     private val sequence = AtomicLong()
     private val memoryClass = (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).memoryClass
     private val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-    private val cacheLimit = (memoryClass * 1024 * 1024 / 8).coerceIn(16 * 1024 * 1024, 64 * 1024 * 1024)
+    private val cacheLimit = (memoryClass * 1024L * 1024 / 8).coerceIn(16L * 1024 * 1024, 64L * 1024 * 1024).toInt()
     private val bitmapPins = IdentityHashMap<Bitmap, Int>()
     private val pendingRecycle = java.util.Collections.newSetFromMap(IdentityHashMap<Bitmap, Boolean>())
     private val cache = object : LruCache<RenderRequest, Bitmap>(cacheLimit) {
@@ -57,7 +60,10 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
             if (oldValue !== newValue) main.post { recycleIfUnpinned(oldValue) }
         }
     }
-    private val worker = ThreadPoolExecutor(
+    private var worker = newWorker()
+    private val retired = mutableListOf<ThreadPoolExecutor>()
+
+    private fun newWorker() = ThreadPoolExecutor(
         0, 1, 10L, TimeUnit.SECONDS, PriorityBlockingQueue(),
     ) { runnable -> Thread(runnable, "pdfium-render").apply { priority = Thread.NORM_PRIORITY - 1 } }
     private val queued = LinkedHashMap<RenderRequest, RenderTask>()
@@ -68,18 +74,29 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
     @Volatile private var generation = 0L
     @Volatile private var searchGeneration = 0L
     @Volatile private var openPageCount = 0
+    @Volatile private var geometry = emptyList<PdfPageSize>()
     private var sessionSignal: CancellationSignal? = null
     private var renders = 0L
     fun open(uri: Uri, title: String?, external: Boolean, fingerprint: Boolean = false, callback: (Result<OpenResult>) -> Unit) {
         val requestGeneration = invalidateDocument()
+        retired.removeAll { it.isTerminated }
+        if (retired.size >= 2) {
+            callback(Result.failure(java.io.IOException("Too many stalled PDF requests. Close this reader and try again.")))
+            return
+        }
         val signal = CancellationSignal()
         sessionSignal = signal
         worker.execute(PriorityTask(2, sequence.getAndIncrement()) {
             if (generation != requestGeneration) return@PriorityTask
             val started = System.nanoTime()
             val result = runCatching {
-                closeSession()
-                val opener = PdfiumDocumentOpener()
+                synchronized(this) {
+                    if (generation != requestGeneration) return@PriorityTask
+                    closeSession()
+                }
+                val opener = PdfiumDocumentOpener().apply {
+                    onTimeout = { main.post { handleTimeout(requestGeneration) } }
+                }
                 val (opened, digest) = if (fingerprint) opener.openWithDigest(appContext, uri, external, signal)
                     else opener.open(appContext, uri, external, signal) to null
                 try {
@@ -87,10 +104,14 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
                     signal.throwIfCanceled()
                     val elapsedMs = (System.nanoTime() - started) / 1_000_000
                     val displayName = title?.takeIf(String::isNotBlank) ?: displayName(uri, signal)
-                    signal.throwIfCanceled()
-                    session = opened
-                    openPageCount = sizes.size
-                    renders = 0
+                    synchronized(this) {
+                        signal.throwIfCanceled()
+                        if (generation != requestGeneration) throw android.os.OperationCanceledException()
+                        session = opened
+                        geometry = sizes
+                        openPageCount = sizes.size
+                        renders = 0
+                    }
                     OpenResult(sizes, elapsedMs, displayName, digest)
                 } catch (error: Throwable) {
                     opened.close()
@@ -115,9 +136,23 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
         })
     }
 
+    private fun handleTimeout(run: Long) {
+        if (generation != run) return
+        // The old worker can still own a parcel or an in-flight bitmap. Let it
+        // finish cleanup on return, but never queue a retry behind that call.
+        invalidateDocument()
+        closeSession()
+        worker.shutdownNow()
+        retired += worker
+        worker = newWorker()
+        synchronized(this) { queued.clear() }
+        onParserLost()
+    }
+
     private fun invalidateDocument(): Long {
         val requestGeneration = synchronized(this) {
             cache.evictAll()
+            geometry = emptyList()
             openPageCount = 0
             ++searchGeneration
             ++generation
@@ -154,7 +189,7 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
         val remaining = (bitmapPins[bitmap] ?: 1) - 1
         if (remaining <= 0) {
             bitmapPins.remove(bitmap)
-            if (pendingRecycle.remove(bitmap)) bitmap.recycle()
+            if (pendingRecycle.remove(bitmap)) HostPixels.recycle(bitmap)
         } else bitmapPins[bitmap] = remaining
     }
 
@@ -265,7 +300,7 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
         }
     }
 
-    private fun enqueue(request: RenderRequest, priority: Int) {
+    private fun enqueue(request: RenderRequest, priority: Int, retry: Boolean = false) {
         val requestGeneration = generation
         lateinit var task: RenderTask
         task = RenderTask(priority, sequence.getAndIncrement()) {
@@ -277,11 +312,17 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
                         request.page, request.width, request.tileLeft, request.tileTop,
                         request.tileWidth, request.tileHeight,
                     )
-                } else activeSession.renderPage(request.page, request.width)
+                } else {
+                    val size = geometry.getOrNull(request.page) ?: return@RenderTask
+                    val width = size.fitWidth(request.width, if (retry) cacheLimit / 4 else cacheLimit)
+                    if (activeSession is RemotePdfSession) {
+                        activeSession.renderPage(request.page, width, optional = priority > 0)
+                    } else activeSession.renderPage(request.page, width)
+                }
                 val published = synchronized(this) {
                     if (queued[request] === task) queued.remove(request)
-                    renders++
                     if (generation == requestGeneration && request in wanted) {
+                        renders++
                         cache.put(request, result)
                         if (debuggable && (renders == 1L || renders % 16 == 0L)) {
                             android.util.Log.d("PdfRender", "renders=$renders cacheBytes=${cache.size()} limitBytes=$cacheLimit")
@@ -293,7 +334,14 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
                     main.post {
                         if (generation == requestGeneration && request in wanted) callback(request)
                     }
-                } else result.recycle()
+                } else HostPixels.recycle(result)
+            } catch (_: PixelPressure) {
+                if (priority == 0 && !retry) main.post {
+                    if (generation == requestGeneration && request in wanted) {
+                        cache.trimToSize(cacheLimit / 2)
+                        if (!isCached(request)) retryVisible(request, requestGeneration)
+                    }
+                }
             } catch (_: Exception) {
                 // Failed work remains a stable lower-resolution page; a later settle may retry it.
             } finally {
@@ -304,9 +352,19 @@ internal class PdfRenderCoordinator(context: Context, private val onParserLost: 
         worker.execute(task)
     }
 
+    private fun retryVisible(request: RenderRequest, run: Long) {
+        // Only one retry, after the main thread has released unpinned cache entries.
+        main.postDelayed({
+            if (run == generation && request in wanted && !isCached(request) &&
+                synchronized(this) { request !in queued }) {
+                enqueue(request, 0, retry = true)
+            }
+        }, 100)
+    }
+
     private fun recycleIfUnpinned(bitmap: Bitmap) {
         if (bitmap.isRecycled) return
-        if ((bitmapPins[bitmap] ?: 0) > 0) pendingRecycle += bitmap else bitmap.recycle()
+        if ((bitmapPins[bitmap] ?: 0) > 0) pendingRecycle += bitmap else HostPixels.recycle(bitmap)
     }
 
     private open class PriorityTask(

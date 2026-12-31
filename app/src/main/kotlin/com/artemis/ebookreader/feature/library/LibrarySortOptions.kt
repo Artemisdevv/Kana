@@ -2,21 +2,34 @@ package com.artemis.ebookreader.feature.library
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MultiChoiceSegmentedButtonRow
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import com.artemis.ebookreader.ui.Motion
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -32,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -43,19 +55,26 @@ import com.artemis.ebookreader.data.preferences.BookDisplayName
 import com.artemis.ebookreader.data.preferences.LibrarySortBy
 import com.artemis.ebookreader.data.preferences.LibrarySortOrder
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibrarySortButton(library: LibraryViewModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(painterResource(R.drawable.ic_sort), stringResource(R.string.library_sort))
-        }
-        DropdownMenu(
-            expanded = expanded,
+    IconButton(onClick = { expanded = true }) {
+        Icon(painterResource(R.drawable.ic_sort), stringResource(R.string.library_sort))
+    }
+    if (expanded) {
+        ModalBottomSheet(
             onDismissRequest = { expanded = false },
-            modifier = Modifier.width(304.dp),
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            LibrarySortOptions(library)
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                Text(
+                    stringResource(R.string.library_sort),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                LibrarySortOptions(library)
+            }
         }
     }
 }
@@ -121,17 +140,57 @@ internal fun LibrarySortOptions(library: LibraryViewModel) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
         SortHeading(R.string.library_file_type)
-        MultiChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            LibraryFileTypeOptions.forEachIndexed { index, (format, label) ->
-                val checked = format in preferences.fileTypes
-                val lastChecked = checked && preferences.fileTypes.size == 1
-                SegmentedButton(
-                    checked = checked,
-                    onCheckedChange = { if (!lastChecked) library.setFileTypeIncluded(format, it) },
-                    shape = SegmentedButtonDefaults.itemShape(index, LibraryFileTypeOptions.size),
-                    modifier = Modifier.semantics { if (lastChecked) disabled() },
-                ) {
-                    Text(stringResource(label))
+        FileTypeGroup(preferences.fileTypes, library::setFileTypeIncluded)
+    }
+}
+
+@Composable
+internal fun FileTypeGroup(included: Set<BookFormat>, onChange: (BookFormat, Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.labelLarge
+    val measurer = rememberTextMeasurer()
+    val labels = LibraryFileTypeOptions.map { stringResource(it.second) }
+    val sizes = labels.map { measurer.measure(it, style, softWrap = false).size }
+    val density = LocalDensity.current
+    val minWidth = with(density) { sizes.maxOf { it.width }.toDp() + 24.dp }
+    val height = with(density) { maxOf(48.dp, sizes.maxOf { it.height }.toDp() + 12.dp) }
+    val gap = 3.dp
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().background(colors.surfaceContainerHighest, RoundedCornerShape(height / 2 + gap))
+            .padding(gap),
+    ) {
+        val available = maxWidth
+        val columns = ((available + gap) / (minWidth + gap)).toInt().coerceIn(1, 3)
+        val rows = (labels.size + columns - 1) / columns
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            repeat(rows) { row ->
+                val count = labels.size / rows + if (row < labels.size % rows) 1 else 0
+                val start = row * (labels.size / rows) + minOf(row, labels.size % rows)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    repeat(count) { column ->
+                        val index = start + column
+                        val format = LibraryFileTypeOptions[index].first
+                        val checked = format in included
+                        val radius by animateDpAsState(if (checked) height / 2 else 6.dp,
+                            Motion.standard(Motion.Panel), label = "Format corners")
+                        val fill by animateColorAsState(if (checked) colors.primaryContainer else colors.surfaceContainerLow,
+                            Motion.standard(Motion.Panel), label = "Format fill")
+                        val ink by animateColorAsState(if (checked) colors.onPrimaryContainer else colors.onSurface,
+                            Motion.standard(Motion.Panel), label = "Format label")
+                        fun corner(outer: Boolean) = if (outer) height / 2 else radius
+                        val shape = RoundedCornerShape(
+                            topStart = corner(row == 0 && column == 0),
+                            topEnd = corner(row == 0 && column == count - 1),
+                            bottomStart = corner(row == rows - 1 && column == 0),
+                            bottomEnd = corner(row == rows - 1 && column == count - 1),
+                        )
+                        Box(Modifier.weight(1f).height(height).clip(shape).background(fill)
+                            .toggleable(checked, enabled = !checked || included.size > 1, role = Role.Checkbox) {
+                                onChange(format, it)
+                            }, contentAlignment = Alignment.Center) {
+                            Text(labels[index], color = ink, style = style, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }
@@ -140,10 +199,10 @@ internal fun LibrarySortOptions(library: LibraryViewModel) {
 
 private val LibraryFileTypeOptions = listOf(
     BookFormat.Epub to R.string.library_file_type_epub,
+    BookFormat.Pdf to R.string.library_file_type_pdf,
     BookFormat.Fb2 to R.string.library_file_type_fb2,
     BookFormat.Mobi to R.string.library_file_type_mobi,
     BookFormat.Azw3 to R.string.library_file_type_azw3,
-    BookFormat.Pdf to R.string.library_file_type_pdf,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

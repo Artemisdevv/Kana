@@ -135,6 +135,41 @@ class ArchiveWriterTest {
         }
     }
 
+    @Test fun fullBackupStoresSharedCoverOnceAndKeepsBookAssociations() {
+        val data = fixture()
+        val bytes = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 1, 2, 0xff.toByte(), 0xd9.toByte())
+        val file = temp.newFile().apply { writeBytes(bytes) }
+        val digest = bytes.hash()
+        val first = data.rows.books.first()
+        val duplicate = data.rows.books.last()
+        val part = Part(digest, "jpg", bytes.size.toLong(), first.assetSha256)
+        val snapshot = data.copy(
+            pins = data.pins + (part.filename to file),
+            covers = mapOf(first.bookId to part, duplicate.bookId to part.copy(coverFor = duplicate.assetSha256)),
+        )
+        ZipFile(export(snapshot)).use { zip ->
+            val entries = zip.manifest()["entries"]!!.jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content }
+            assertEquals(1, entries.count { it == "objects/$digest" })
+            val books = zip.manifest()["books"]!!.jsonArray.map { it.jsonObject }
+            for (id in listOf(first.bookId, duplicate.bookId)) {
+                val row = books.single { it["bookId"]!!.jsonPrimitive.content == id }
+                assertEquals(digest, row["cover"]!!.jsonObject["sha256"]!!.jsonPrimitive.content)
+            }
+            assertArrayEquals(bytes, zip.bytes("objects/$digest"))
+        }
+    }
+
+    @Test fun bothCreationPresetsWritePortablePreferences() {
+        for (full in listOf(true, false)) {
+            val choice = com.artemis.ebookreader.app.ExportChoice(full)
+            ZipFile(export(categories = choice.categories)).use { zip ->
+                assertEquals("""{"reader":{"reader_scroll":true},"pdf":{"paginated":true}}""", zip.rows("reader").single().toString())
+                assertEquals("""{"library_file_types":["fb2","pdf"]}""", zip.rows("settings").single().toString())
+                assertEquals(full, zip.entries().asSequence().any { it.name.startsWith("objects/") })
+            }
+        }
+    }
+
     @Test fun preferencesAndCustomization() {
         ZipFile(export(categories = Category.readingOnly - setOf(Category.PROGRESS, Category.HISTORY,
             Category.HIGHLIGHTS, Category.BOOKMARKS))).use { zip ->

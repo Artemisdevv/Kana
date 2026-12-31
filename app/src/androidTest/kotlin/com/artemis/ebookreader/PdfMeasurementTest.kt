@@ -42,7 +42,7 @@ class PdfMeasurementTest {
                     it.startsWith("Code:") || it.startsWith("Private Other:") || it.startsWith("Stack:") }
                 .joinToString(" ") { it.replace(Regex("\\s+"), " ") }
             Log.i("KanaMeasure", "memory=$stage pid=$pid $details")
-            requireNotNull(Regex("TOTAL PSS:\\s+(\\d+)").find(report)) { "PSS unavailable for $pid" }
+            requireNotNull(Regex("TOTAL(?: PSS)?:\\s+(\\d+)").find(report)) { "PSS unavailable for $pid" }
                 .groupValues[1].toLong()
         }
         Log.i("KanaMeasure", "isolated=$isolated stage=$stage uids=$before pssKiB=$pss totalKiB=${pss.values.sum()}")

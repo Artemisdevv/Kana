@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.app
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -18,6 +19,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.artemis.ebookreader.feature.settings.UpdateComplete
+import com.artemis.ebookreader.ui.Motion
+import com.artemis.ebookreader.ui.transitionInput
 import androidx.compose.runtime.getValue
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -97,25 +107,57 @@ class MainActivity : ComponentActivity() {
                     }
                     return@EBookReaderTheme
                 }
-                UpdatePresentation(
-                    app.updates, activityState == Lifecycle.State.RESUMED && !readerActive,
-                    ::requestUpdateInstall, ::openInstallPermission,
-                ) { onShowUpdate ->
-                    ReaderShell(
-                        library, app.readerAppearance, app.appAppearance, app.updates, onShowUpdate,
-                        onOpenExternalPdf = { startActivity(ExternalPdfActivity.historyIntent(this, it)) },
-                        onRemoveExternalPdf = app::removeExternalPdfReading,
-                        onOpen = ::openLibraryBook,
-                    )
+                val setup by app.archives.onboarding.step.collectAsStateWithLifecycle()
+                if (setup != SetupStep.Done) {
+                    Onboarding(app, app.folders, setup)
+                    return@EBookReaderTheme
+                }
+                val completion by app.installedReleases.pending.collectAsStateWithLifecycle()
+                val tap by app.updateAlerts.tap.collectAsStateWithLifecycle()
+                val foreground = activityState == Lifecycle.State.RESUMED && !readerActive
+                LaunchedEffect(tap, foreground, completion) {
+                    val request = tap ?: return@LaunchedEffect
+                    if (foreground && completion == null) {
+                        val install = app.updates.openNotification(request.code, request.install)
+                        if (app.updateAlerts.tap.compareAndSet(request, null) && install) requestUpdateInstall()
+                    }
+                }
+                val offset = with(LocalDensity.current) { 96.dp.roundToPx() }
+                val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
+                AnimatedContent(completion, transitionSpec = { Motion.sharedAxis(ltr, offset).using(null) },
+                    label = "Installed release") { pending ->
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()
+                        .transitionInput(pending == completion)) {
+                        if (pending != null) {
+                            if (foreground) UpdateComplete(pending, app.installedReleases)
+                        } else UpdatePresentation(
+                            app.updates, foreground, ::requestUpdateInstall, ::openInstallPermission,
+                        ) { onShowUpdate ->
+                            ReaderShell(
+                                library, app.readerAppearance, app.appAppearance, app.updates, onShowUpdate,
+                                onOpenExternalPdf = {
+                                    if (PdfCapability.available) startActivity(ExternalPdfActivity.historyIntent(this@MainActivity, it))
+                                    else showPdfUnavailable()
+                                },
+                                onRemoveExternalPdf = app::removeExternalPdfReading,
+                                onOpen = ::openLibraryBook,
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private fun showPdfUnavailable() {
+        Toast.makeText(this, com.artemis.ebookreader.pdf.R.string.pdf_unavailable, Toast.LENGTH_LONG).show()
     }
 
     private fun openLibraryBook(bookId: String) {
         lifecycleScope.launch {
             try {
                 if (app.library.formatOf(bookId) == BookFormat.Pdf) {
+                    if (!PdfCapability.available) return@launch showPdfUnavailable()
                     val (uri, title) = app.library.importedPdf(bookId)
                     startActivity(PdfReaderActivity.libraryIntent(this@MainActivity, bookId, uri, title))
                 } else {

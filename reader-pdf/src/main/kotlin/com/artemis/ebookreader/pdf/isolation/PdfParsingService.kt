@@ -1,5 +1,6 @@
 package com.artemis.ebookreader.pdf.isolation
 
+import com.artemis.ebookreader.pdf.PdfCapability
 import android.app.Service
 import android.content.Intent
 import android.os.Binder
@@ -15,7 +16,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 
+class LegacyParser2 : PdfParsingService()
+class LegacyParser3 : PdfParsingService()
+class LegacyParser4 : PdfParsingService()
+
 open class PdfParsingService : Service() {
+    private val opened = java.util.concurrent.atomic.AtomicBoolean()
     // PDFium serializes native access. Only this worker touches documents.
     private val worker = Executors.newSingleThreadExecutor()
     private val slots = Semaphore(16)
@@ -37,6 +43,7 @@ open class PdfParsingService : Service() {
     }
 
     override fun onBind(intent: Intent): IBinder {
+        check(PdfCapability.available)
         check(Process.myUid() != applicationInfo.uid)
         return endpoint
     }
@@ -76,7 +83,7 @@ open class PdfParsingService : Service() {
                 }
                 val owner = if (code == Wire.OPEN) {
                     source = data.readFileDescriptor() ?: return false
-                    if (sessions.size >= 10) return false
+                    if (!opened.compareAndSet(false, true)) return false
                     Owner(token).also {
                         if (sessions.putIfAbsent(token, it) != null) return false
                         try {

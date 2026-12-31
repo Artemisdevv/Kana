@@ -35,11 +35,19 @@ class ArchiveSettingsDeviceTest {
         for (i in 0 until childCount) getChild(i)?.let { yieldAll(it.tree()) }
     }
 
-    private fun find(label: String): AccessibilityNodeInfo {
+    private fun find(label: String, clickable: Boolean = false): AccessibilityNodeInfo {
         repeat(60) { attempt ->
+            // Expanding a section can change the scroll range without refreshing cached actions.
+            if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
             val nodes = automation.rootInActiveWindow?.tree()?.toList().orEmpty()
-            nodes.firstOrNull { it.isVisibleToUser && (it.text?.toString()?.lines()?.contains(label) == true ||
-                it.contentDescription?.toString() == label) }?.let { return it }
+            for (node in nodes) {
+                if (!node.isVisibleToUser || (node.text?.toString()?.lines()?.contains(label) != true &&
+                        node.contentDescription?.toString() != label)) continue
+                if (!clickable) return node
+                // The page title can still match while the row is transitioning back in.
+                generateSequence(node) { it.parent }.firstOrNull { it.isClickable && it.isVisibleToUser }
+                    ?.let { return it }
+            }
             if (attempt % 6 == 5) {
                 val scrolls = nodes.filter { it.isVisibleToUser && it.isScrollable &&
                     it.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD) }
@@ -53,8 +61,7 @@ class ArchiveSettingsDeviceTest {
         error("No accessible node for $label")
     }
 
-    private fun control(label: String) =
-        generateSequence(find(label)) { it.parent }.first { it.isClickable && it.isVisibleToUser }
+    private fun control(label: String) = find(label, clickable = true)
 
     private fun tap(label: String) {
         val bounds = Rect().also(control(label)::getBoundsInScreen)
@@ -80,15 +87,6 @@ class ArchiveSettingsDeviceTest {
         fail("Selection not exposed for $label")
     }
 
-    private fun assertBookFiles(expected: Boolean) {
-        repeat(40) {
-            val row = control("Book files")
-            if (row.refresh() && row.isCheckable && row.isChecked == expected) return
-            SystemClock.sleep(100)
-        }
-        fail("Book files checkbox did not reach checked=$expected")
-    }
-
     private fun click(label: String) {
         val target = control(label)
         assertTrue(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
@@ -108,22 +106,25 @@ class ArchiveSettingsDeviceTest {
         tap("Settings")
         assertSelected("Settings")
         click(instrumentation.targetContext.getString(com.artemis.ebookreader.R.string.settings_backup))
-        click("Reading data backup")
-        assertBookFiles(false)
-        tap("Book files")
-        assertBookFiles(true)
+        click("Create backup")
+        assertSelected("Full backup")
+        tap("Reading data only")
+        assertSelected("Reading data only")
         instrumentation.runOnMainSync {
             ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
                 .filterIsInstance<MainActivity>().single().recreate()
         }
         automation.waitForIdle(500, 5000)
-        assertBookFiles(true)
+        assertSelected("Reading data only")
         click("Show compression options")
         click("Maximum")
         // The summary also reads Maximum after selection. Check the radio row.
         assertSelected("Slower. Already compressed EPUBs and PDFs may shrink very little.")
         assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-        find("Reading data backup")
+        click("Create backup")
+        assertSelected("Full backup")
+        assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        find("Restore backup")
         assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
         find("Data & storage")
         find("Backup & restore")

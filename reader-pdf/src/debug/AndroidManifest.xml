@@ -2,6 +2,7 @@
     <application>
         <activity
             android:name=".debug.PdfDebugLauncherActivity"
+            android:enabled="@bool/pdf_available"
             android:exported="true"
             android:label="Kana PDF reader"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">

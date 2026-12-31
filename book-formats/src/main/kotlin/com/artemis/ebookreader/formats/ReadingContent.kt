@@ -18,19 +18,21 @@ internal class ReadingContent {
 
     fun missing(alt: String?, essential: Boolean = false): String {
         if (!alt.isNullOrBlank()) return text(alt)
-        if (essential || (alt == null && ++unresolved >= 3)) lostContent()
+        if (essential) lostContent(ConversionDetail.EssentialResource)
+        if (alt == null && ++unresolved >= 3) lostContent(ConversionDetail.RepeatedMissingResources)
         return ""
     }
 
     fun finish() {
         if (!readable) {
-            if (unresolved > 0) lostContent()
+            if (unresolved > 0) lostContent(ConversionDetail.NoReadableContent)
             invalid()
         }
     }
 }
 
-internal fun lostContent(): Nothing = throw ConversionFailure(ConversionProblem.ContentLoss)
+private fun lostContent(detail: ConversionDetail): Nothing =
+    throw ConversionFailure(ConversionProblem.ContentLoss, detail = detail)
 
 // Presentation MathML only. Do not flatten unknown operators, fractions or
 // scripts into ambiguous plain text. Use an explicit alternative or fail.

@@ -4,6 +4,14 @@ import android.graphics.Typeface
 import android.content.res.AssetManager
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.annotation.StringRes
@@ -158,7 +166,8 @@ internal fun ReadingPreferences(
     reflowable: Boolean = true,
     verticalText: Boolean = false,
     inReader: Boolean = false,
-    onOpenFontFamily: () -> Unit = {},
+    page: SettingsPage = SettingsPage.Reading,
+    onOpenPage: (SettingsPage) -> Unit = {},
 ) {
     val preferences by settings.appearance.collectAsStateWithLifecycle()
     var tab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
@@ -257,46 +266,52 @@ internal fun ReadingPreferences(
             }
         }
     } else SettingsColumn(bottomPadding, modifier) {
-        SettingsGroup(R.string.appearance) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (page) {
+            SettingsPage.Reading -> {
+                PreferenceGroup(null,
+                    { Category(SettingsPage.ReaderAppearance, onOpenPage) },
+                    { Category(SettingsPage.Typography, onOpenPage) },
+                    { Category(SettingsPage.Spacing, onOpenPage) },
+                    { Category(SettingsPage.Behavior, onOpenPage) },
+                )
+                PreferenceGroup(R.string.settings_reset_group,
+                    {
+                        ListItem(
+                            headlineContent = { Text(stringResource(R.string.reader_restore_publisher_formatting)) },
+                            supportingContent = { Text(stringResource(R.string.reader_restore_publisher_formatting_hint)) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier.clickable(role = Role.Button) { save { settings.restorePublisherFormatting() } },
+                        )
+                    },
+                    {
+                        ListItem(
+                            headlineContent = { Text(stringResource(R.string.reader_reset)) },
+                            supportingContent = { Text(stringResource(R.string.settings_reset_summary)) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier.clickable(role = Role.Button) { confirmReset = true },
+                        )
+                    },
+                )
+            }
+            SettingsPage.ReaderAppearance -> {
                 AppearanceOptions(
                     current.theme, current.fullscreen, current.showPageNumbers, current.showBattery, inReader = false,
                     onTheme = ::setTheme, onFullscreen = ::setFullscreen, onPageNumbers = ::setPageNumbers,
                     onBatteryIndicator = ::setBatteryIndicator,
                 )
             }
-        }
-        SettingsGroup(R.string.reader_text) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextOptions(current.layout, ::edit, grouped = true, onOpenFontFamily = onOpenFontFamily)
-            }
-        }
-        SettingsGroup(R.string.reader_layout) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsPage.Typography -> TextOptions(current.layout, ::edit, grouped = true,
+                onOpenFontFamily = { onOpenPage(SettingsPage.FontFamily) })
+            SettingsPage.Spacing -> {
                 LayoutOptions(current.layout, verticalText = false, edit = ::edit, grouped = true)
+                SpacingOptions(current.layout, ::edit, grouped = true)
             }
-        }
-        SettingsGroup(R.string.reader_behavior) {
-            ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake, grouped = true)
-            SettingsDivider()
-            PageNumbersOption(current.showPageNumbers, ::setPageNumbers, grouped = true)
-            SettingsDivider()
-            BatteryIndicatorOption(current.showBattery, ::setBatteryIndicator, grouped = true)
-        }
-        SettingsGroup(R.string.settings_reset_group) {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.reader_restore_publisher_formatting)) },
-                supportingContent = { Text(stringResource(R.string.reader_restore_publisher_formatting_hint)) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(role = Role.Button) { save { settings.restorePublisherFormatting() } },
+            SettingsPage.Behavior -> PreferenceGroup(null,
+                { ReadingBehaviorOptions(current.keepScreenAwake, ::setKeepScreenAwake, grouped = true) },
+                { PageNumbersOption(current.showPageNumbers, ::setPageNumbers, grouped = true) },
+                { BatteryIndicatorOption(current.showBattery, ::setBatteryIndicator, grouped = true) },
             )
-            SettingsDivider()
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.reader_reset)) },
-                supportingContent = { Text(stringResource(R.string.settings_reset_summary)) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(role = Role.Button) { confirmReset = true },
-            )
+            else -> Unit
         }
         if (saveFailed) Text(stringResource(R.string.reader_preference_save_error), color = MaterialTheme.colorScheme.error)
     }
@@ -321,6 +336,46 @@ internal fun ReadingPreferences(
 }
 
 @Composable
+private fun Category(page: SettingsPage, open: (SettingsPage) -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(role = Role.Button) { open(page) },
+        headlineContent = { Text(stringResource(page.title)) },
+        supportingContent = { Text(stringResource(page.summary)) },
+        leadingContent = { Icon(painterResource(page.icon), null, tint = MaterialTheme.colorScheme.primary) },
+        trailingContent = { Icon(painterResource(R.drawable.ic_settings_chevron), null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
+@Composable
+private fun SectionLabel(@StringRes label: Int) {
+    Text(stringResource(label), Modifier.padding(horizontal = 12.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun PreferenceGroup(@StringRes title: Int?, vararg rows: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (title != null) Box(Modifier.padding(bottom = 5.dp)) { SectionLabel(title) }
+        rows.forEachIndexed { index, row ->
+            val top = if (index == 0) 24.dp else 6.dp
+            val bottom = if (index == rows.lastIndex) 24.dp else 6.dp
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(top, top, bottom, bottom),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { row() }
+        }
+    }
+}
+
+@Composable
+private fun Adjustable(content: @Composable () -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+}
+
+@Composable
 private fun AppearanceOptions(
     theme: ReaderTheme,
     fullscreen: Boolean,
@@ -332,13 +387,17 @@ private fun AppearanceOptions(
     onPageNumbers: (Boolean) -> Unit,
     onBatteryIndicator: (Boolean) -> Unit,
 ) {
-    Text(stringResource(R.string.reader_theme), style = MaterialTheme.typography.titleSmall)
+    if (inReader) Text(stringResource(R.string.reader_theme), style = MaterialTheme.typography.titleSmall)
+    else SectionLabel(R.string.reader_theme)
     val systemDark = isSystemInDarkTheme()
-    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(if (inReader) 6.dp else 10.dp)) {
         val followsSystem = theme == ReaderTheme.FollowSystem
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .selectable(followsSystem, role = Role.RadioButton) { onTheme(ReaderTheme.FollowSystem) },
+            Modifier.fillMaxWidth().heightIn(min = if (inReader) 48.dp else 60.dp)
+                .then(if (inReader) Modifier else Modifier.clip(MaterialTheme.shapes.large)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow))
+                .selectable(followsSystem, role = Role.RadioButton) { onTheme(ReaderTheme.FollowSystem) }
+                .then(if (inReader) Modifier else Modifier.padding(horizontal = 16.dp, vertical = 8.dp)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -346,41 +405,51 @@ private fun AppearanceOptions(
             Text(stringResource(R.string.reader_follow_system))
         }
         for (pair in ReaderTheme.entries.drop(1).chunked(2)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().then(if (inReader) Modifier else Modifier.height(IntrinsicSize.Min)),
+                horizontalArrangement = Arrangement.spacedBy(if (inReader) 8.dp else 10.dp)) {
                 for (choice in pair) {
                     val selected = choice == theme
                     val palette = choice.resolve(systemDark)
                     Surface(
-                        modifier = Modifier.weight(1f).heightIn(min = 60.dp)
+                        modifier = Modifier.weight(1f)
+                            .then(if (inReader) Modifier.heightIn(min = 60.dp) else Modifier.fillMaxHeight().heightIn(min = 96.dp))
                             .selectable(selected, role = Role.RadioButton) { onTheme(choice) },
-                        shape = MaterialTheme.shapes.medium,
+                        shape = if (inReader) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraLarge,
                         color = Color(palette.background),
                         contentColor = Color(palette.text),
                         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                         else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Text(stringResource(R.string.reader_theme_sample), style = MaterialTheme.typography.titleMedium)
-                            Text(stringResource(choice.label), style = MaterialTheme.typography.labelMedium)
+                        Column(Modifier.padding(horizontal = if (inReader) 10.dp else 16.dp,
+                            vertical = if (inReader) 6.dp else 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (inReader) 0.dp else 10.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(stringResource(R.string.reader_theme_sample),
+                                    style = if (inReader) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall)
+                                if (!inReader && selected) Icon(painterResource(R.drawable.ic_theme_selected), null)
+                            }
+                            Text(stringResource(choice.label),
+                                style = if (inReader) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
             }
         }
     }
-    if (!inReader) SettingsDivider()
     if (inReader) {
         ReaderPreferenceSwitch(
             R.string.reader_fullscreen, R.string.reader_fullscreen_hint, fullscreen, onFullscreen,
         )
     } else {
-        ListItem(
-            headlineContent = { Text(stringResource(R.string.reader_fullscreen)) },
-            supportingContent = null,
-            trailingContent = { Switch(checked = fullscreen, onCheckedChange = null) },
-            modifier = Modifier.toggleable(fullscreen, role = Role.Switch, onValueChange = onFullscreen),
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        )
+        PreferenceGroup(R.string.ebook_display, {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.reader_fullscreen)) },
+                trailingContent = { Switch(checked = fullscreen, onCheckedChange = null) },
+                modifier = Modifier.toggleable(fullscreen, role = Role.Switch, onValueChange = onFullscreen),
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            )
+        })
     }
     if (inReader) {
         ReaderPreferenceSwitch(
@@ -491,50 +560,95 @@ private fun ReadingBehaviorOptions(
 @Composable
 private fun TextOptions(layout: ReaderLayout, edit: ((ReaderLayout) -> ReaderLayout) -> Unit, grouped: Boolean = false, palette: ReaderPalette? = null,
     onOpenFontFamily: () -> Unit = {}) {
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.reader_font_family)) },
-        supportingContent = { Text(stringResource(layout.font.label), fontFamily = layout.font.preview()) },
-        trailingContent = { Icon(painterResource(R.drawable.ic_settings_chevron), contentDescription = null) },
-        modifier = Modifier.clickable(role = Role.Button, onClick = onOpenFontFamily),
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
-    if (grouped) SettingsDivider()
-    ScaleControl(R.string.reader_font_size, ReaderScale.FontSize, layout.fontSize, R.string.reader_percent,
-        incrementButtons = true, palette = palette) { value -> edit { it.copy(fontSize = requireNotNull(value)) } }
-    if (grouped) SettingsDivider()
-    ChoiceMenu(R.string.reader_font_weight, layout.fontWeight, ReaderWeight.entries,
-        label = { stringResource(it.label()) }) { value -> edit { it.copy(fontWeight = value) } }
-    if (grouped) SettingsDivider()
-    ScaleControl(R.string.reader_line_spacing, ReaderScale.LineHeight, layout.lineHeight, R.string.reader_multiplier,
-        retainedValue = layout.customLineHeight, spacingMode = true, palette = palette) { value ->
-        edit { it.copy(lineHeight = value, customLineHeight = value ?: it.customLineHeight) }
+    @Composable fun Family() {
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.reader_font_family)) },
+            supportingContent = { Text(stringResource(layout.font.label), fontFamily = layout.font.preview()) },
+            trailingContent = { Icon(painterResource(R.drawable.ic_settings_chevron), contentDescription = null) },
+            modifier = Modifier.clickable(role = Role.Button, onClick = onOpenFontFamily),
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        )
     }
-    if (grouped) SettingsDivider()
-    ScaleControl(R.string.reader_paragraph_spacing, ReaderScale.ParagraphSpacing, layout.paragraphSpacing, R.string.reader_em,
-        retainedValue = layout.customParagraphSpacing, spacingMode = true, palette = palette) { value ->
-        edit { it.copy(paragraphSpacing = value, customParagraphSpacing = value ?: it.customParagraphSpacing) }
+    @Composable fun Size() {
+        ScaleControl(R.string.reader_font_size, ReaderScale.FontSize, layout.fontSize, R.string.reader_percent,
+            incrementButtons = true, palette = palette) { value -> edit { it.copy(fontSize = requireNotNull(value)) } }
+    }
+    @Composable fun Weight() {
+        ChoiceMenu(R.string.reader_font_weight, layout.fontWeight, ReaderWeight.entries,
+            label = { stringResource(it.label()) }) { value -> edit { it.copy(fontWeight = value) } }
+    }
+    if (grouped) {
+        PreferenceGroup(null, { Family() }, { Adjustable { Size() } }, { Adjustable { Weight() } })
+    } else {
+        Family()
+        Size()
+        Weight()
+        SpacingOptions(layout, edit, grouped = false, palette = palette)
     }
 }
 
 @Composable
-private fun LayoutOptions(layout: ReaderLayout, verticalText: Boolean, edit: ((ReaderLayout) -> ReaderLayout) -> Unit, grouped: Boolean = false, palette: ReaderPalette? = null) {
-    ChoiceMenu(R.string.reader_reading_mode, layout.scroll || verticalText, listOf(false, true),
-        label = { stringResource(if (it) R.string.reader_continuous else R.string.reader_paginated) },
-        enabled = !verticalText) { value ->
-        edit { it.copy(scroll = value) }
+private fun SpacingOptions(layout: ReaderLayout, edit: ((ReaderLayout) -> ReaderLayout) -> Unit,
+    grouped: Boolean, palette: ReaderPalette? = null) {
+    @Composable fun Line() {
+        ScaleControl(R.string.reader_line_spacing, ReaderScale.LineHeight, layout.lineHeight, R.string.reader_multiplier,
+            retainedValue = layout.customLineHeight, spacingMode = true, collapseDefault = grouped, palette = palette) { value ->
+            edit { it.copy(lineHeight = value, customLineHeight = value ?: it.customLineHeight) }
+        }
     }
-    if (verticalText) Text(stringResource(R.string.reader_vertical_text_note), style = MaterialTheme.typography.bodySmall)
-    ScaleControl(R.string.reader_horizontal_margin, ReaderScale.HorizontalMargins, layout.horizontalMargins, R.string.reader_percent, palette = palette) { value ->
-        edit { it.copy(horizontalMargins = requireNotNull(value)) }
+    @Composable fun Paragraph() {
+        ScaleControl(R.string.reader_paragraph_spacing, ReaderScale.ParagraphSpacing, layout.paragraphSpacing, R.string.reader_em,
+            retainedValue = layout.customParagraphSpacing, spacingMode = true, collapseDefault = grouped, palette = palette) { value ->
+            edit { it.copy(paragraphSpacing = value, customParagraphSpacing = value ?: it.customParagraphSpacing) }
+        }
     }
-    if (grouped) SettingsDivider()
-    ScaleControl(R.string.reader_vertical_margin, ReaderScale.VerticalMargins, layout.verticalMargins, R.string.reader_dp, palette = palette) { value ->
-        edit { it.copy(verticalMargins = requireNotNull(value)) }
+    if (grouped) {
+        PreferenceGroup(R.string.ebook_text_spacing, { Adjustable { Line() } }, { Adjustable { Paragraph() } })
+    } else {
+        Line()
+        Paragraph()
     }
-    if (grouped) SettingsDivider()
-    ChoiceMenu(R.string.reader_text_alignment, layout.alignment, ReaderAlignment.entries,
-        label = { stringResource(it.label()) }, enabled = !layout.publisherStyles && !verticalText) { value ->
-        edit { it.copy(alignment = value) }
+}
+
+@Composable
+private fun LayoutOptions(layout: ReaderLayout, verticalText: Boolean, edit: ((ReaderLayout) -> ReaderLayout) -> Unit,
+    grouped: Boolean = false, palette: ReaderPalette? = null) {
+    @Composable fun Mode() {
+        ChoiceMenu(R.string.reader_reading_mode, layout.scroll || verticalText, listOf(false, true),
+            label = { stringResource(if (it) R.string.reader_continuous else R.string.reader_paginated) },
+            enabled = !verticalText) { value ->
+            edit { it.copy(scroll = value) }
+        }
+        if (verticalText) Text(stringResource(R.string.reader_vertical_text_note), style = MaterialTheme.typography.bodySmall)
+    }
+    @Composable fun Horizontal() {
+        ScaleControl(R.string.reader_horizontal_margin, ReaderScale.HorizontalMargins, layout.horizontalMargins, R.string.reader_percent, palette = palette) { value ->
+            edit { it.copy(horizontalMargins = requireNotNull(value)) }
+        }
+    }
+    @Composable fun Vertical() {
+        ScaleControl(R.string.reader_vertical_margin, ReaderScale.VerticalMargins, layout.verticalMargins, R.string.reader_dp, palette = palette) { value ->
+            edit { it.copy(verticalMargins = requireNotNull(value)) }
+        }
+    }
+    @Composable fun AlignmentChoice() {
+        ChoiceMenu(R.string.reader_text_alignment, layout.alignment, ReaderAlignment.entries,
+            label = { stringResource(it.label()) }, enabled = !layout.publisherStyles && !verticalText) { value ->
+            edit { it.copy(alignment = value) }
+        }
+    }
+    if (grouped) {
+        PreferenceGroup(R.string.ebook_page_layout,
+            { Adjustable { Mode() } },
+            { Adjustable { Horizontal() } },
+            { Adjustable { Vertical() } },
+            { Adjustable { AlignmentChoice() } },
+        )
+    } else {
+        Mode()
+        Horizontal()
+        Vertical()
+        AlignmentChoice()
     }
 }
 
@@ -581,6 +695,7 @@ private fun ScaleControl(
     canUseDefault: Boolean = false,
     retainedValue: Int? = null,
     spacingMode: Boolean = false,
+    collapseDefault: Boolean = false,
     incrementButtons: Boolean = false,
     palette: ReaderPalette? = null,
     onChange: (Int?) -> Unit,
@@ -602,34 +717,52 @@ private fun ScaleControl(
         else -> stringResource(format, shown)
     }
     Column {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            if (spacingMode) DefaultCustomControl(isCustom = value != null) { custom ->
+        @Composable fun SpacingMode() {
+            DefaultCustomControl(isCustom = value != null, expanded = collapseDefault) { custom ->
                 onChange(if (custom) (retainedValue ?: scale.default) else null)
             }
-            if (!spacingMode) Text(formatted, style = MaterialTheme.typography.bodySmall)
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (spacingMode) Text(formatted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
-            if (incrementButtons) {
-                TextButton(onClick = { onChange((position - scale.step).coerceAtLeast(scale.min)) },
-                    modifier = Modifier.heightIn(min = 48.dp), enabled = position > scale.min) { Text("A−") }
-            }
-            Slider(
-                value = position.toFloat(),
-                onValueChange = { preview = it.roundToInt() },
-                onValueChangeFinished = { preview?.let(onChange); preview = null },
-                enabled = enabled && (if (spacingMode) value != null else true),
-                colors = readerSliderColors(palette),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label },
-                valueRange = scale.min.toFloat()..scale.max.toFloat(),
-                steps = (scale.max - scale.min) / scale.step - 1
-            )
-            if (incrementButtons) {
-                TextButton(onClick = { onChange((position + scale.step).coerceAtMost(scale.max)) },
-                    modifier = Modifier.heightIn(min = 48.dp), enabled = position < scale.max) { Text("A+") }
+        if (collapseDefault && LocalDensity.current.fontScale > 1.15f) {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            SpacingMode()
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (spacingMode) SpacingMode()
+                else Text(formatted, style = MaterialTheme.typography.bodySmall)
             }
         }
+        @Composable fun Adjustment() {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (spacingMode) Text(formatted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
+                if (incrementButtons) {
+                    TextButton(onClick = { onChange((position - scale.step).coerceAtLeast(scale.min)) },
+                        modifier = Modifier.heightIn(min = 48.dp), enabled = position > scale.min) { Text("A−") }
+                }
+                Slider(
+                    value = position.toFloat(),
+                    onValueChange = { preview = it.roundToInt() },
+                    onValueChangeFinished = { preview?.let(onChange); preview = null },
+                    enabled = enabled && (if (spacingMode) value != null else true),
+                    colors = readerSliderColors(palette),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label },
+                    valueRange = scale.min.toFloat()..scale.max.toFloat(),
+                    steps = (scale.max - scale.min) / scale.step - 1
+                )
+                if (incrementButtons) {
+                    TextButton(onClick = { onChange((position + scale.step).coerceAtMost(scale.max)) },
+                        modifier = Modifier.heightIn(min = 48.dp), enabled = position < scale.max) { Text("A+") }
+                }
+            }
+        }
+        if (collapseDefault) {
+            AnimatedVisibility(
+                visible = value != null,
+                enter = expandVertically(Motion.standard(Motion.Panel), expandFrom = Alignment.Top),
+                exit = shrinkVertically(Motion.standard(Motion.Panel), shrinkTowards = Alignment.Top),
+            ) { Adjustment() }
+        } else Adjustment()
         if (canUseDefault && enabled && shown != null) {
             TextButton(onClick = { preview = null; onChange(null) }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.reader_use_publisher_default))
@@ -639,21 +772,27 @@ private fun ScaleControl(
 }
 
 @Composable
-private fun DefaultCustomControl(isCustom: Boolean, onSelect: (Boolean) -> Unit) {
+private fun DefaultCustomControl(isCustom: Boolean, expanded: Boolean, onSelect: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val height = if (expanded) maxOf(48.dp, 28.dp * LocalDensity.current.fontScale) else 34.dp
+    val widthModifier = when {
+        !expanded -> Modifier.padding(horizontal = 6.dp).width(132.dp)
+        LocalDensity.current.fontScale > 1.15f -> Modifier.fillMaxWidth()
+        else -> Modifier.width(156.dp)
+    }
     BoxWithConstraints(
-        Modifier.padding(horizontal = 6.dp).width(132.dp).heightIn(min = 34.dp)
+        widthModifier.heightIn(min = height)
             .background(colors.surfaceContainerHighest, androidx.compose.foundation.shape.RoundedCornerShape(50)),
     ) {
         val width = maxWidth / 2
         val x by animateDpAsState(if (isCustom) width else 0.dp, Motion.standard(Motion.Feedback), label = "Spacing mode")
         Box(
-            Modifier.offset(x = x).padding(3.dp).size(width = width - 6.dp, height = 28.dp)
+            Modifier.offset(x = x).padding(3.dp).size(width = width - 6.dp, height = height - 6.dp)
                 .background(colors.secondaryContainer, androidx.compose.foundation.shape.RoundedCornerShape(50)),
         )
         Row(Modifier.fillMaxSize().selectableGroup()) {
             listOf(false to R.string.reader_default_mode, true to R.string.reader_custom_mode).forEach { (custom, label) ->
-                Box(Modifier.weight(1f).heightIn(min = 34.dp).selectable(isCustom == custom, role = Role.RadioButton) { onSelect(custom) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).heightIn(min = height).selectable(isCustom == custom, role = Role.RadioButton) { onSelect(custom) }, contentAlignment = Alignment.Center) {
                     Text(stringResource(label), style = MaterialTheme.typography.labelSmall,
                         color = if (isCustom == custom) colors.onSecondaryContainer else colors.onSurfaceVariant)
                 }

@@ -1,0 +1,142 @@
+diff --git a/readium/navigator/src/main/java/org/readium/r2/navigator/R2WebView.kt b/readium/navigator/src/main/java/org/readium/r2/navigator/R2WebView.kt
+index 45a8add..82fb24b 100644
+--- a/readium/navigator/src/main/java/org/readium/r2/navigator/R2WebView.kt
++++ b/readium/navigator/src/main/java/org/readium/r2/navigator/R2WebView.kt
+@@ -1077,6 +1077,9 @@ internal class R2WebView(context: Context, attrs: AttributeSet) : R2BasicWebView
+         }
+     }
+ 
++    internal fun paginationRange(): Int = computeHorizontalScrollRange()
++    internal fun paginationExtent(): Int? = getClientWidth()
++
+     internal val numPages: Int get() =
+         getClientWidth()
+             ?.let { clientWidth -> (computeHorizontalScrollRange() / clientWidth.toDouble()).roundToInt() }
+diff --git a/readium/navigator/src/main/java/org/readium/r2/navigator/pager/R2EpubPageFragment.kt b/readium/navigator/src/main/java/org/readium/r2/navigator/pager/R2EpubPageFragment.kt
+index 903a9d0..a37a0ef 100644
+--- a/readium/navigator/src/main/java/org/readium/r2/navigator/pager/R2EpubPageFragment.kt
++++ b/readium/navigator/src/main/java/org/readium/r2/navigator/pager/R2EpubPageFragment.kt
+@@ -73,6 +73,8 @@ internal class R2EpubPageFragment : Fragment() {
+         get() = requireArguments().getLong("positionCount")
+ 
+     var webView: R2WebView? = null
+         private set
++    internal var paginationLoadGeneration: Long = 0
++        private set
+ 
+     private lateinit var containerView: View
+@@ -222,6 +224,11 @@ internal class R2EpubPageFragment : Fragment() {
+                 return false
+             }
+ 
++            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
++                super.onPageStarted(view, url, favicon)
++                paginationLoadGeneration++
++            }
++
+             override fun onPageFinished(view: WebView?, url: String?) {
+                 super.onPageFinished(view, url)
+ 
+diff --git a/readium/navigator/src/main/java/org/readium/r2/navigator/epub/EpubNavigatorFragment.kt b/readium/navigator/src/main/java/org/readium/r2/navigator/epub/EpubNavigatorFragment.kt
+index 8a481e4..c038606 100644
+--- a/readium/navigator/src/main/java/org/readium/r2/navigator/epub/EpubNavigatorFragment.kt
++++ b/readium/navigator/src/main/java/org/readium/r2/navigator/epub/EpubNavigatorFragment.kt
+@@ -306,6 +306,98 @@ public class EpubNavigatorFragment internal constructor(
+         return page.runJavaScriptSuspend(script)
+     }
+ 
++    public sealed interface PaginationSnapshot {
++        public val requestId: Long
++
++        public data class Ready(
++            override val requestId: Long,
++            val href: Url,
++            val webView: WebView,
++            val loadGeneration: Long,
++            val range: Int,
++            val extent: Int,
++            val pageIndex: Int,
++            val count: Int,
++        ) : PaginationSnapshot
++
++        public data class Invalidated(override val requestId: Long) : PaginationSnapshot
++        public data class Failed(override val requestId: Long, val reason: String) : PaginationSnapshot
++    }
++
++    /** Requests a native measurement on the active reflowable WebView. Call on the UI thread. */
++    @androidx.annotation.MainThread
++    public fun requestPaginationSnapshot(
++        requestId: Long,
++        href: Url,
++        expectedView: WebView,
++        callback: (PaginationSnapshot) -> Unit,
++    ) {
++        val page = currentReflowablePageFragment
++        val webView = page?.webView
++        if (page == null || webView == null || webView !== expectedView ||
++            page.link?.url()?.removeFragment()?.isEquivalent(href.removeFragment()) != true
++        ) {
++            callback(PaginationSnapshot.Invalidated(requestId))
++            return
++        }
++
++        val generation = page.paginationLoadGeneration
++        val url = webView.url
++        fun isCurrent(): Boolean =
++            currentReflowablePageFragment === page && page.webView === webView &&
++                page.paginationLoadGeneration == generation && url == webView.url &&
++                page.isLoaded.value && webView.isAttachedToWindow && !webView.scrollMode
++
++        if (!isCurrent()) {
++            callback(PaginationSnapshot.Invalidated(requestId))
++            return
++        }
++
++        val handler = android.os.Handler(android.os.Looper.getMainLooper())
++        var completed = false
++        val timeout = Runnable {
++            if (!completed) {
++                completed = true
++                callback(
++                    if (isCurrent()) PaginationSnapshot.Failed(requestId, "Visual checkpoint timed out")
++                    else PaginationSnapshot.Invalidated(requestId)
++                )
++            }
++        }
++        fun finish(result: PaginationSnapshot) {
++            if (completed) return
++            completed = true
++            handler.removeCallbacks(timeout)
++            callback(result)
++        }
++
++        handler.postDelayed(timeout, 2_000)
++        webView.postVisualStateCallback(requestId, object : WebView.VisualStateCallback() {
++            override fun onComplete(id: Long) {
++                if (id != requestId || !isCurrent()) {
++                    finish(PaginationSnapshot.Invalidated(requestId))
++                    return
++                }
++                val extent = webView.paginationExtent()
++                val range = webView.paginationRange()
++                if (extent == null || range < extent) {
++                    finish(PaginationSnapshot.Failed(requestId, "Unusable native scroll geometry"))
++                    return
++                }
++                webView.updateCurrentItem()
++                val count = webView.numPages
++                val index = webView.mCurItem
++                finish(
++                    if (index in 0 until count) {
++                        PaginationSnapshot.Ready(id, href, webView, generation, range, extent, index, count)
++                    } else {
++                        PaginationSnapshot.Failed(id, "Invalid native page index")
++                    }
++                )
++            }
++        })
++    }
++
+     private val viewModel: EpubNavigatorViewModel by viewModels {
+         EpubNavigatorViewModel.createFactory(
+             requireActivity().application,

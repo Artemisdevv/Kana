@@ -9,11 +9,16 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,10 +33,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -41,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.artemis.ebookreader.R
+import com.artemis.ebookreader.data.library.BookFormat
 import com.artemis.ebookreader.data.library.ShelfBook
 import com.artemis.ebookreader.data.library.sourceLabel
 import com.artemis.ebookreader.data.library.isPdf
@@ -145,6 +159,7 @@ internal fun BookCover(
     modifier: Modifier = Modifier,
     motion: BookCoverMotion? = null,
     fitWithin: DpSize = DpSize.Unspecified,
+    format: BookFormat? = null,
 ) {
     val path = cover?.path
     var coverImage by remember(path, available) { mutableStateOf(path?.let(coverCache::get)) }
@@ -161,8 +176,10 @@ internal fun BookCover(
         modifier.size(width, width / aspectRatio)
     }
     val coverModifier = motion?.applyTo(sizedModifier, hasImage = coverImage != null) ?: sizedModifier
+    val gridImage = coverImage.takeIf { format != null }
+    val backing = if (gridImage == null) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     Box(
-        coverModifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.secondaryContainer),
+        coverModifier.clip(MaterialTheme.shapes.small).background(backing),
         contentAlignment = Alignment.Center,
     ) {
         Crossfade(coverImage, animationSpec = Motion.standard(Motion.Panel), label = "Book cover") { image ->
@@ -176,6 +193,40 @@ internal fun BookCover(
                 }
             } else {
                 Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
+        }
+        if (format != null) {
+            // Match the centered Fit rectangle without changing the image or its grid slot.
+            val bounds = if (gridImage == null) Modifier.fillMaxSize()
+                else Modifier.aspectRatio(gridImage.width.toFloat() / gridImage.height)
+            Box(bounds) {
+                Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.25f)
+                    .drawWithCache {
+                        val height = minOf(size.height, 42.dp.toPx())
+                        val top = size.height - height
+                        // Keep contrast at the label while softening the fade above it.
+                        val label = (1f - 11.dp.toPx() / height).coerceAtLeast(.5f)
+                        val shade = Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            label * .35f to Color.Black.copy(alpha = .08f),
+                            label * .75f to Color.Black.copy(alpha = .37f),
+                            label to Color.Black.copy(alpha = .54f),
+                            1f to Color.Black.copy(alpha = .60f),
+                            startY = top, endY = size.height,
+                        )
+                        onDrawBehind {
+                            drawRect(shade, topLeft = Offset(0f, top))
+                        }
+                    })
+                BasicText(
+                    text = remember(format) { format.extension.uppercase() },
+                    modifier = Modifier.align(AbsoluteAlignment.BottomRight).padding(horizontal = 7.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color.White, fontWeight = FontWeight.Medium, lineHeight = 1.em,
+                    ),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 11.sp, stepSize = 1.sp),
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -201,10 +252,12 @@ internal fun bookProblemMessage(problem: BookProblem): Int = when (problem) {
     BookProblem.ContentLoss -> R.string.book_conversion_content_loss
     BookProblem.Unsupported -> R.string.book_unsupported
     BookProblem.Corrupt -> R.string.book_corrupt
+    BookProblem.Unsafe -> R.string.book_unsafe
     BookProblem.Protected -> R.string.book_protected
     BookProblem.TooLarge -> R.string.book_too_large
     BookProblem.Unreadable -> R.string.book_unreadable
     BookProblem.Missing -> R.string.book_missing
+    BookProblem.PdfUnavailable -> com.artemis.ebookreader.pdf.R.string.pdf_unavailable
     BookProblem.PdfCorrupt -> R.string.book_pdf_corrupt
     BookProblem.PdfPassword -> R.string.book_pdf_password
 }

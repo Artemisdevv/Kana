@@ -71,6 +71,31 @@ class Fb2WorkflowTest {
         <binary id="cover" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=</binary>
         </FictionBook>""".trimIndent().toByteArray()
 
+    @Test fun zippedFb2AllowsDirectoriesButRequiresOnePayload() = runBlocking {
+        val content = novelFb2("Nested").toByteArray()
+        fun archive(vararg names: String) = ByteArrayOutputStream().also { buffer ->
+            ZipOutputStream(buffer).use { zip ->
+                for (name in names) {
+                    zip.putNextEntry(ZipEntry(name))
+                    if (!name.endsWith('/')) zip.write(content)
+                    zip.closeEntry()
+                }
+            }
+        }.toByteArray()
+        val bytes = archive("books/", "books/novel.fb2")
+        assertEquals(ImportResult.Added, library.importBook("Nested.fb2.zip") { bytes.inputStream() })
+        library.openBook(library.library.first().single().book.bookId).close()
+        for (invalid in listOf(archive("../", "novel.fb2"), archive("books/", "a.fb2", "b.fb2"))) {
+            try {
+                library.importBook("invalid.fb2.zip") { invalid.inputStream() }
+                fail("Accepted an unsafe or ambiguous archive")
+            } catch (failure: BookFailure) {
+                assertTrue(failure.problem in setOf(BookProblem.Unsafe, BookProblem.Unsupported))
+            }
+        }
+        assertEquals(1, library.library.first().size)
+    }
+
     @Test fun missingIllustrationsReportContentLossForPlainAndZippedBooks() = runBlocking {
         val bytes = """<FictionBook><body><section><image href="#missing"/></section></body></FictionBook>""".toByteArray()
         for ((filename, input) in listOf("empty.fb2" to bytes, "empty.fb2.zip" to zip(bytes))) {
@@ -165,6 +190,34 @@ class Fb2WorkflowTest {
         library.deleteBook(id)
         assertFalse(epub.exists() || original.exists() || library.cover(book.assetSha256).exists())
         assertTrue(library.library.first().isEmpty())
+    }
+
+    @Test fun folderBatchIdentityFailureRepairAndCancellation() = runBlocking {
+        val first = File(root, "one/book.fb2").apply { parentFile!!.mkdirs(); writeText(novelFb2("First")) }
+        val second = File(root, "two/book.fb2").apply { parentFile!!.mkdirs(); writeText(novelFb2("Second")) }
+        val renamed = first.copyTo(File(root, "renamed.fb2"))
+        val broken = File(root, "misleading.epub").apply { writeText("invalid") }
+        val reports = mutableListOf<ImportSummary>()
+        val result = library.importBatch(listOf(first, broken, renamed, second), { reports.add(it) }) {
+            library.importBook(it.name, it::inputStream)
+        }
+        assertEquals(ImportSummary(2, 1, 0, 1), result)
+        assertEquals(4, reports.size)
+        assertTrue(("book.fb2" to first.length()) in library.sourceHints())
+        val digest = first.inputStream().use { copyAndHash(it).sha256 }
+        val original = File(root, "books/$digest.fb2")
+        assertTrue(original.delete())
+        val job = launch {
+            library.importBatch(listOf(renamed, second), {
+                assertEquals(ImportSummary(0, 0, 1, 0), it)
+                cancel()
+            }) { library.importBook(it.name, it::inputStream) }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(original.exists())
+        assertEquals(2, library.library.first().size)
+        assertTrue(listOf(first, second, renamed, broken).all { it.exists() })
     }
 
     @Test fun compressedLegacyShareAndBulk() = runBlocking {

@@ -1,6 +1,7 @@
 package com.artemis.ebookreader.feature.settings
 
 import android.widget.Toast
+import com.artemis.ebookreader.data.update.KanaRelease
 import android.text.format.Formatter
 import android.content.res.Resources
 import androidx.activity.compose.BackHandler
@@ -64,6 +65,7 @@ internal fun FullScreenUpdate(
     updates: UpdateController,
     install: () -> Unit,
     openPermission: () -> Unit,
+    download: (KanaRelease) -> Unit,
     active: Boolean = true,
 ) {
     val status by updates.status.collectAsStateWithLifecycle()
@@ -115,10 +117,10 @@ internal fun FullScreenUpdate(
                 if (primaryLabel != null) Button(onClick = {
                     when (state) {
                         UpdateStatus.Current -> dismiss()
-                        is UpdateStatus.Available -> updates.download(state.release)
+                        is UpdateStatus.Available -> download(state.release)
                         is UpdateStatus.Downloading -> updates.cancelDownload()
                         is UpdateStatus.Ready -> if (state.notice == InstallNotice.PermissionRequired || state.notice == InstallNotice.PermissionDenied) openPermission() else install()
-                        is UpdateStatus.Failed -> state.release?.let(updates::download) ?: updates.manualCheck()
+                        is UpdateStatus.Failed -> state.release?.let(download) ?: updates.manualCheck()
                         else -> Unit
                     }
                 }, modifier = Modifier.fillMaxWidth().height(56.dp), shape = CircleShape) { Text(stringResource(primaryLabel)) }
@@ -138,13 +140,13 @@ internal fun FullScreenUpdate(
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Spacer(Modifier.height(8.dp))
-            AnimatedContent(targetState = state::class, label = "Updater status") {
-                if (state is UpdateStatus.Failed) {
+            AnimatedContent(targetState = state::class, label = "Updater status") { target ->
+                if (target == UpdateStatus.Failed::class) {
                     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.size(96.dp)) {
                         Icon(painterResource(R.drawable.ic_settings_issue), contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(24.dp))
                     }
                 } else {
-                    UpdateLauncherIcon()
+                    KanaLauncherIcon()
                 }
             }
             Text(stringResource(title), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
@@ -205,7 +207,7 @@ internal fun FullScreenUpdate(
 }
 
 @Composable
-private fun UpdateLauncherIcon() {
+internal fun KanaLauncherIcon() {
     val context = LocalContext.current
     val size = 96.dp
     val pixels = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
@@ -229,7 +231,7 @@ private fun InfoRow(label: String, value: String) {
     }
 }
 
-private val UpdateProblem.fullLabel: Int get() = when (this) {
+internal val UpdateProblem.fullLabel: Int get() = when (this) {
     UpdateProblem.Network -> R.string.update_network_error
     UpdateProblem.RateLimited -> R.string.update_rate_limit
     UpdateProblem.ReleaseMetadata -> R.string.update_metadata_error

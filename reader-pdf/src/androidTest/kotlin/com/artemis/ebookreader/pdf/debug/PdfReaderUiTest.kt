@@ -395,7 +395,16 @@ class PdfReaderUiTest {
                 device.findObject(UiSelector().text("Fullscreen")).click()
                 assertTrue(search.waitUntilGone(3_000))
                 assertTrue(goToTop.waitUntilGone(3_000))
-                val fullscreenBounds = viewport.bounds
+                awaitMain { activity.fullscreenForDiagnostics && !activity.fullscreenControlsForDiagnostics }
+                // With no toolbar, the accessibility tree can omit the AndroidView.
+                // Use the actual attached document view for the fullscreen tap.
+                val fullscreenBounds = Rect()
+                awaitMain {
+                    val views = arrayListOf<android.view.View>()
+                    activity.window.decorView.findViewsWithText(views, "PDF document pages",
+                        android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+                    views.singleOrNull()?.getGlobalVisibleRect(fullscreenBounds) == true
+                }
                 device.click(fullscreenBounds.centerX(), fullscreenBounds.centerY())
                 assertTrue(search.waitForExists(3_000))
                 assertTrue(goToTop.waitForExists(3_000))
@@ -416,6 +425,7 @@ class PdfReaderUiTest {
             }
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
+            PdfReaderPreferences(context).fullscreen = false
             file.delete()
         }
     }

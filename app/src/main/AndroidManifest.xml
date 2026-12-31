@@ -21,6 +21,19 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.EBookReader">
+        <activity android:name=".app.OpenUpdate" android:theme="@android:style/Theme.NoDisplay"
+            android:exported="false" />
+        <receiver android:name=".app.CancelUpdate" android:exported="false" />
+        <receiver android:name=".app.UpdateReplaced" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <service android:name=".feature.library.FolderService" android:foregroundServiceType="dataSync" android:exported="false" />
+        <receiver android:name=".feature.library.CancelFolder" android:exported="false" />
+        <activity android:name=".feature.library.OpenFolder" android:theme="@android:style/Theme.NoDisplay"
+            android:exported="false" />
+        <service android:name=".app.UpdateDownloadService" android:foregroundServiceType="dataSync" android:exported="false" />
         <receiver android:name=".app.ArchiveCancel" android:exported="false" />
         <service android:name=".app.ArchiveService" android:foregroundServiceType="dataSync" android:exported="false" />
         <provider
@@ -49,16 +62,21 @@
         <activity
             android:name="com.artemis.ebookreader.pdf.reader.ExternalPdfActivity"
             android:excludeFromRecents="true"
-            android:exported="true"
+            android:exported="false"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.NoDisplay">
+            android:theme="@android:style/Theme.NoDisplay" />
+        <activity-alias
+            android:name=".OpenPdf"
+            android:targetActivity="com.artemis.ebookreader.pdf.reader.ExternalPdfActivity"
+            android:enabled="@bool/pdf_available"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:mimeType="application/pdf" />
                 <data android:scheme="file" android:mimeType="application/pdf" />
             </intent-filter>
-        </activity>
+        </activity-alias>
         <activity
             android:name=".app.MainActivity"
             android:exported="true">

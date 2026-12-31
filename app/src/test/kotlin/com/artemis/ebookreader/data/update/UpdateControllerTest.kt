@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -265,6 +266,55 @@ class UpdateControllerTest {
         controller.cancelDownload()
         withTimeout(3_000) { controller.status.first { it is UpdateStatus.Available } }
         assertEquals(1, downloads)
+    }
+
+    @Test fun notificationColdInstallRequiresSuccessfulOfflineRecovery() = runBlocking {
+        val packages = FixturePackages()
+        val http = FixtureHttp({ _, api -> check(!api); testApkBytes })
+        val directory = folder.newFolder()
+        val files = UpdateFiles(directory, packages, http)
+        files.download(testRelease) {}
+        val prefs = FixturePreferences().apply { automatic.value = false }
+        suspend fun coldTap(): Boolean {
+            val controller = UpdateController(prefs, packages, GithubReleases(http), files, this@runBlocking)
+            controller.startAutomaticCheck()
+            return withTimeout(3_000) { controller.openNotification(testRelease.code, install = true) }
+        }
+        assertTrue(coldTap())
+        File(directory, "ready/kana-update.apk").writeBytes(byteArrayOf(0))
+        assertFalse(coldTap())
+    }
+
+    @Test fun notificationDismissedDuringCheckDoesNotLaunchInstaller() = runBlocking {
+        val packages = FixturePackages()
+        val gate = CompletableDeferred<Unit>()
+        val http = FixtureHttp({ _, api ->
+            if (api) { gate.await(); "[]".toByteArray() } else testApkBytes
+        })
+        val files = UpdateFiles(folder.newFolder(), packages, http)
+        files.download(testRelease) {}
+        val controller = UpdateController(FixturePreferences(), packages, GithubReleases(http), files, this)
+        controller.startAutomaticCheck()
+        val request = async { controller.openNotification(testRelease.code, install = true) }
+        withTimeout(3_000) { controller.status.first { it is UpdateStatus.Ready } }
+        controller.dismiss()
+        gate.complete(Unit)
+        assertFalse(request.await())
+    }
+
+    @Test fun notificationRequiresMatchingVerifiedReleaseAndReopensHiddenDownload() = runBlocking {
+        val http = FixtureHttp({ _, api -> if (api) "[${testReleaseJson()}]".toByteArray() else testApkBytes })
+        val controller = controller(FixturePreferences(), http, this)
+        controller.manualCheck()
+        withTimeout(3_000) { controller.status.first { it is UpdateStatus.Available } }
+        assertFalse(controller.openNotification(testRelease.code, install = true))
+        controller.download(testRelease)
+        withTimeout(3_000) { controller.status.first { it is UpdateStatus.Ready } }
+        controller.dismiss()
+        assertFalse(controller.openNotification(testRelease.code, install = false))
+        assertTrue(controller.visible.value)
+        assertFalse(controller.openNotification(testRelease.code + 1, install = true))
+        assertTrue(controller.openNotification(testRelease.code, install = true))
     }
 
     @Test fun backgroundDownloadCompletionDoesNotReopenUpdater() = runBlocking {

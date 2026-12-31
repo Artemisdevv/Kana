@@ -5,66 +5,109 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.*
+import com.artemis.ebookreader.pdf.PdfCapability
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 
-internal class PdfParserConnection(private val context: Context, private val signal: CancellationSignal) :
+internal class PdfParserConnection(
+    private val context: Context,
+    private val signal: CancellationSignal,
+    private val onTimeout: () -> Unit = {},
+) :
     ServiceConnection, IBinder.DeathRecipient {
     private companion object {
-        // Eight reader tasks plus inspection headroom. Never start unlimited isolated processes.
         val permits = Semaphore(10)
+        val legacy = LegacyParsers(listOf(
+            PdfParsingService::class.java, LegacyParser2::class.java,
+            LegacyParser3::class.java, LegacyParser4::class.java,
+        ))
+        // A stuck framework unbind must never occupy a deadline thread.
+        val cleanup = Executors.newFixedThreadPool(10) { Thread(it, "pdf-unbind") }
     }
 
     private val token = Binder()
     private val ready = CountDownLatch(1)
     val lifetime = Lifetime()
+    private val state = Any()
     private var bound = false
+    private var unbound = false
+    private var dead = false
+    private var submitted = false
+    private var lease: LegacyParsers.Lease? = null
     @Volatile private var remote: IBinder? = null
     val stopped get() = lifetime.stopped() || signal.isCanceled
 
     fun connect() {
+        PdfCapability.requireAvailable()
         check(Looper.myLooper() != Looper.getMainLooper())
         signal.throwIfCanceled()
-        val intent = Intent(context, PdfParsingService::class.java)
-        if (!permits.tryAcquire()) throw ParserLost()
-        bound = true
-        val accepted = if (Build.VERSION.SDK_INT >= 29) {
-            context.bindIsolatedService(intent, Context.BIND_AUTO_CREATE,
-                "pdf" + UUID.randomUUID().toString().replace("-", ""), context.mainExecutor, this)
-        } else context.bindService(intent, this, Context.BIND_AUTO_CREATE)
-        if (!accepted) throw ParserLost()
-        val until = SystemClock.elapsedRealtime() + 10000L
-        while (!ready.await(100, TimeUnit.MILLISECONDS)) {
-            signal.throwIfCanceled()
-            if (SystemClock.elapsedRealtime() >= until) throw ParserLost()
+        HostPixels.initialize(context)
+        signal.setOnCancelListener { close() }
+        val slot = if (Build.VERSION.SDK_INT < 29) legacy.acquire { stopped } else null
+        synchronized(state) {
+            if (stopped || !permits.tryAcquire()) {
+                slot?.release()
+                throw ParserLost()
+            }
+            lease = slot
+            bound = true
         }
-        if (stopped || remote == null) throw ParserLost()
+        deadline(10_000L) {
+            val intent = Intent(context, slot?.service ?: PdfParsingService::class.java)
+            synchronized(state) {
+                if (!bound) throw ParserLost()
+            }
+            val accepted = if (Build.VERSION.SDK_INT >= 29) {
+                context.bindIsolatedService(intent, Context.BIND_AUTO_CREATE,
+                    "pdf" + UUID.randomUUID().toString().replace("-", ""), context.mainExecutor, this)
+            } else context.bindService(intent, this, Context.BIND_AUTO_CREATE)
+            if (!accepted) throw ParserLost()
+            ready.await()
+            if (stopped || remote == null) throw ParserLost()
+        }
     }
 
-    @Synchronized
     override fun onServiceConnected(name: ComponentName, service: IBinder) {
-        if (lifetime.stopped()) return
+        if (stopped) return
         try {
             service.linkToDeath(this, 0)
-            remote = service
-            ready.countDown()
+            synchronized(state) {
+                if (bound && !stopped && remote == null) {
+                    remote = service
+                    ready.countDown()
+                    return
+                }
+            }
+            if (!stopped) fail()
         } catch (_: RemoteException) {
             binderDied()
         }
     }
 
-    override fun onNullBinding(name: ComponentName) = binderDied()
-    override fun onBindingDied(name: ComponentName) = binderDied()
-    override fun onServiceDisconnected(name: ComponentName) = binderDied()
+    override fun onNullBinding(name: ComponentName) = fail()
+    override fun onBindingDied(name: ComponentName) = fail()
+    override fun onServiceDisconnected(name: ComponentName) = fail()
     override fun binderDied() {
-        lifetime.end(true)
-        ready.countDown()
+        fail()
+        synchronized(state) {
+            dead = true
+            if (unbound) lease?.release()
+        }
+    }
+
+    fun <T> deadline(timeoutMs: Long = Wire.TIMEOUT_MS, action: () -> T): T {
+        if (stopped) throw ParserLost()
+        return RequestDeadline.run(timeoutMs, { disconnect(!signal.isCanceled, timedOut = true) }, action)
     }
 
     fun send(op: Int, write: Parcel.() -> Unit) {
-        val binder = remote ?: throw ParserLost()
+        val binder = synchronized(state) {
+            if (!bound || stopped) throw ParserLost()
+            submitted = true
+            remote ?: throw ParserLost()
+        }
         val data = Parcel.obtain()
         try {
             data.writeInt(Wire.VERSION)
@@ -76,16 +119,35 @@ internal class PdfParserConnection(private val context: Context, private val sig
         }
     }
 
-    @Synchronized
-    fun close() {
-        lifetime.end(false)
-        if (bound) {
+    fun fail() = disconnect(!signal.isCanceled)
+    fun close() = disconnect(false)
+
+    private fun disconnect(failure: Boolean, timedOut: Boolean = false) {
+        synchronized(state) {
+            if (!bound) return
             bound = false
-            runCatching { send(Wire.CLOSE) {} }
-            runCatching { remote?.unlinkToDeath(this, 0) }
-            runCatching { context.unbindService(this) }
             remote = null
-            permits.release()
+            ready.countDown()
+        }
+        // Never submit CLOSE here. The parser may be stuck inside Binder.
+        cleanup.execute {
+            try {
+                context.unbindService(this)
+                synchronized(state) {
+                    unbound = true
+                    if (dead || !submitted) lease?.release()
+                }
+            } catch (_: IllegalArgumentException) {
+                // A failed bind may have no registered ServiceConnection.
+                synchronized(state) { if (!submitted) lease?.release() }
+            } finally {
+                permits.release()
+            }
+        }
+        try {
+            if (timedOut && failure) onTimeout()
+        } finally {
+            lifetime.end(failure)
         }
     }
 }
