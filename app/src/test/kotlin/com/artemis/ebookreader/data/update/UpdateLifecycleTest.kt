@@ -6,6 +6,7 @@ import com.artemis.ebookreader.app.keepOffer
 import com.artemis.ebookreader.feature.settings.InstallNotice
 import com.artemis.ebookreader.feature.settings.UpdateStatus
 import com.artemis.ebookreader.feature.settings.releaseNotes
+import com.artemis.ebookreader.feature.settings.installedNotesContent
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -40,6 +41,8 @@ class UpdateLifecycleTest {
         assertTrue(releaseNotes("2.0.0").isNotEmpty())
         assertNotEquals(releaseNotes("2.0.0"), releaseNotes("2.1.0"))
         assertTrue(releaseNotes("unknown").isEmpty())
+        assertEquals(releaseNotes("2.0.0"), installedNotesContent("2.0.0", null))
+        assertEquals(listOf("" to "GitHub body"), installedNotesContent("2.0.0", "GitHub body"))
     }
 
     @Test fun offersAreDeduplicatedAndSuppressedAfterCancel() {

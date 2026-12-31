@@ -54,6 +54,14 @@ internal class UpdateFiles(
     private val backupApk = File(readyDirectory, "kana-update.previous.apk")
     private val backupMetadata = File(readyDirectory, "ready.previous.properties")
 
+    suspend fun cachedNotes(version: String): String? = withContext(Dispatchers.IO) {
+        notesFile(version)?.takeIf { it.isFile && it.length() <= 20_000 }?.readText(Charsets.UTF_8)
+    }
+
+    suspend fun cacheNotes(version: String, notes: String) = withContext(Dispatchers.IO) {
+        writeNotes(version, notes)
+    }
+
     suspend fun recover(): KanaRelease? = withContext(Dispatchers.IO) {
         deleteIfPresent(partial)
         deleteIfPresent(partialMetadata)
@@ -165,6 +173,7 @@ internal class UpdateFiles(
                 val saved = readMetadata()?.takeIf { it.release == release && it.sha256 == digest }
                     ?: throw UpdateException(UpdateProblem.InvalidApk)
                 verifyFile(apk, release, saved.sha256) {}
+                runCatching { writeNotes(release.version, release.notes) }
             } catch (error: IOException) {
                 rollbackPromotion()
                 if (error is UpdateException) throw error
@@ -242,6 +251,21 @@ internal class UpdateFiles(
     }
 
     private fun moveFile(source: File, destination: File): Boolean = mover.move(source, destination)
+
+    private fun notesFile(version: String): File? = version.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it) }
+        ?.let { File(directory, "release-notes-$it.txt") }
+
+    private fun writeNotes(version: String, notes: String) {
+        val destination = notesFile(version) ?: return
+        if (!directory.isDirectory && !directory.mkdirs()) throw UpdateException(UpdateProblem.Storage)
+        val temporary = File(directory, "${destination.name}.part")
+        FileOutputStream(temporary).use { stream ->
+            stream.write(notes.take(20_000).toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+        }
+        if (destination.exists() && !destination.delete()) throw UpdateException(UpdateProblem.Storage)
+        if (!temporary.renameTo(destination)) throw UpdateException(UpdateProblem.Storage)
+    }
 
     private fun deleteIfPresent(file: File) {
         if (file.exists() && !file.delete()) throw UpdateException(UpdateProblem.Storage)

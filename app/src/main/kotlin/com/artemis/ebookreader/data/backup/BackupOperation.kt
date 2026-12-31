@@ -67,6 +67,7 @@ internal data class Snapshot(
     val sizeOf: (File) -> Long = { it.length() },
     val openPublication: (File) -> java.io.FileInputStream = { it.inputStream() },
     val openExternal: ((String) -> java.io.InputStream)? = null,
+    val covers: Map<String, Part> = emptyMap(),
 )
 
 internal fun interface SnapshotSource {

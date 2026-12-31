@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import com.artemis.ebookreader.R
 import com.artemis.ebookreader.data.update.InstalledRelease
 import com.artemis.ebookreader.data.update.InstalledReleases
+import com.artemis.ebookreader.app.EBookReaderApplication
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 // Bundled summaries of CHANGELOG.md. Never show a newer download offer here.
@@ -38,15 +40,29 @@ internal fun releaseNotes(version: String, pdfAvailable: Boolean = true): List<P
     else -> emptyList()
 }
 
+internal fun installedNotesContent(version: String, remote: String?, pdfAvailable: Boolean = true): List<Pair<String, String>> =
+    remote?.takeIf(String::isNotBlank)?.let { listOf("" to it) } ?: releaseNotes(version, pdfAvailable)
+
 @Composable
 internal fun InstalledNotes(version: String) {
-    val notes = releaseNotes(version, PdfCapability.available)
+    val context = LocalContext.current
+    var remoteNotes by remember(version) { mutableStateOf<String?>(null) }
+    LaunchedEffect(version) {
+        try {
+            remoteNotes = (context.applicationContext as EBookReaderApplication).installedNotes.get(version)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Bundled notes remain available when GitHub cannot be reached.
+        }
+    }
+    val notes = installedNotesContent(version, remoteNotes, PdfCapability.available)
     if (notes.isEmpty()) Text(stringResource(R.string.update_no_notes))
     for ((section, text) in notes) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(section, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                if (section.isNotBlank()) Text(section, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 Text(text, style = MaterialTheme.typography.bodyMedium)
             }
         }

@@ -51,7 +51,7 @@ internal class ArchiveWriter(
             if (Category.HIGHLIGHTS in selection) rows.highlights.forEach { add(it.bookId) }
         }
         val catalog = rows.books.filter { files || it.bookId in ids }.map {
-            CatalogEntry(it, assets.getValue(it.assetSha256))
+            CatalogEntry(it, assets.getValue(it.assetSha256), snapshot.covers[it.bookId])
         }
         val objects = linkedMapOf<String, Pair<Part, File>>()
         fun status(part: Part) = when {
@@ -60,7 +60,7 @@ internal class ArchiveWriter(
             else -> "included"
         }
         var missing = 0
-        for (book in catalog) for (part in book.parts) {
+        for (book in catalog) for (part in book.parts + listOfNotNull(book.cover)) {
             checkActive()
             require(Sha256Pattern.matches(part.digest))
             when (status(part)) {

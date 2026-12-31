@@ -40,6 +40,11 @@ class OnboardingStateTest {
         assertFalse(restoredSetup(SetupStep.Done, Recovery.COMPLETED, true))
     }
 
+    @Test fun backgroundRestoreLeavesOnboardingForHome() {
+        assertEquals(SetupStep.Done, SetupStep.Restore.afterRestoreInBackground())
+        assertEquals(SetupStep.Books, SetupStep.Books.afterRestoreInBackground())
+    }
+
     @Test fun onlyDismissedNonCancelledImportWithBooksAdvances() {
         val success = FolderResult.Completed(ImportSummary(1, 0, 0, 0), 0, false)
         val page = SetupStep.Books

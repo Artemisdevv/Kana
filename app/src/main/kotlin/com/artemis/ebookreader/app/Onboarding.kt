@@ -120,7 +120,10 @@ internal fun Onboarding(app: EBookReaderApplication, folders: FolderSession, ste
                         }
                     }
                     if (page == null) {
-                        ArchiveSettings(SettingsPage.RestoreBackup, {}, { archive = false })
+                        ArchiveSettings(SettingsPage.RestoreBackup, {}, {
+                            if (step.afterRestoreInBackground() == SetupStep.Done) setup.finish()
+                            archive = false
+                        })
                     } else {
                         SetupPage(app, page, panel is Panel.Running, onNext = {
                             if (page == step && !archive) when (page) {

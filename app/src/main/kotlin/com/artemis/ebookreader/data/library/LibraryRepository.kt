@@ -185,8 +185,10 @@ internal class LibraryRepository(
             }
 
             override fun stamp(file: File): Any? {
-                val folder = inspectStorageEntry(books) ?: return null
-                check(folder.type == StorageNodeType.Directory && file.parentFile == books)
+                val parent = file.parentFile
+                check(parent == books || parent == covers)
+                val folder = inspectStorageEntry(requireNotNull(parent)) ?: return null
+                check(folder.type == StorageNodeType.Directory)
                 val entry = inspectStorageEntry(file) ?: return null
                 check(entry.type == StorageNodeType.File)
                 return entry.copy(links = 1)
@@ -344,6 +346,7 @@ internal class LibraryRepository(
                     context.getSharedPreferences("pdf_reader", Context.MODE_PRIVATE).all else emptyMap<String, Any>()
                 val captured = mutableMapOf<String, File>()
                 val sizes = mutableMapOf<File, Long>()
+                val coverParts = mutableMapOf<String, com.artemis.ebookreader.data.backup.Part>()
                 val started = System.nanoTime()
                 val rows = if (categories.all { it == Category.READER || it == Category.SETTINGS }) BackupRows()
                 else fileGate.withLock {
@@ -366,6 +369,20 @@ internal class LibraryRepository(
                                 captured[file.name] = file
                             }
                         }
+                        for (book in snapshot.books) {
+                            checkActive()
+                            val file = cover(book.assetSha256)
+                            if (!validCoverFile(file)) continue
+                            val hash = runCatching { file.inputStream().use { copyAndHash(it, limit = 4L shl 20) } }
+                                .getOrNull() ?: continue
+                            val part = com.artemis.ebookreader.data.backup.Part(hash.sha256, "jpg", hash.size, book.assetSha256)
+                            if (part.filename !in captured) {
+                                leases.capture(file)
+                                sizes[file] = hash.size
+                                captured[part.filename] = file
+                            }
+                            coverParts[book.bookId] = part
+                        }
                     }
                     snapshot
                 }
@@ -375,7 +392,8 @@ internal class LibraryRepository(
                         "directoryBlocks=${Os.stat(pins.path).st_blocks} retainedFiles=${pins.list()?.size}")
                 }
                 write(Snapshot(rows, captured, preferences, pdf, sizeOf = sizes::getValue,
-                    openPublication = { openForBackup(it, checkActive) }, openExternal = context::openExternalSource))
+                    openPublication = { openForBackup(it, checkActive) }, openExternal = context::openExternalSource,
+                    covers = coverParts))
             } finally {
                 try { leases.release() } finally { clearPins() }
             }
@@ -543,6 +561,19 @@ internal class LibraryRepository(
     }
 
     fun cover(sha256: String): File = File(covers, "${checkedDigest(sha256)}.jpg")
+
+    private fun validCoverFile(file: File): Boolean {
+        if (inspectStorageEntry(file)?.type != StorageNodeType.File || file.length() !in 4..(4L shl 20)) return false
+        return runCatching {
+            file.inputStream().buffered().use { input ->
+                input.read() == 0xff && input.read() == 0xd8 &&
+                    java.io.RandomAccessFile(file, "r").use { tail ->
+                        tail.seek(file.length() - 2)
+                        tail.readUnsignedByte() == 0xff && tail.readUnsignedByte() == 0xd9
+                    }
+            }
+        }.getOrDefault(false)
+    }
 
     suspend fun storageReport(checkIntegrity: Boolean = false): StorageReport = withContext(Dispatchers.IO) {
         fileGate.withLock {

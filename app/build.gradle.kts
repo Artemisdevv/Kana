@@ -40,8 +40,8 @@ android {
         applicationId = "com.artemis.ebookreader"
         minSdk = 24
         targetSdk = 36
-        versionCode = 12
-        versionName = "2.1.0"
+        versionCode = 14
+        versionName = "2.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

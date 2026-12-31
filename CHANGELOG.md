@@ -1,5 +1,15 @@
 # Kana changelog
 
+## v2.1.2
+
+Kana v2.1.2 combines the v2.1.0 UI, library, and pagination improvements with the v2.1.1 onboarding, backup, and release-notes updates.
+
+- Restored all v2.1.0 UI and library refinements: Home Reading Now card and cover protrusion, larger Home/Library titles and taller Library top bar, transparent grid cover backing, bottom-sheet sorting, floating scroll-aware Library search bar, larger History covers, and SHA-256 content-based pull-to-refresh for new books.
+- Restored v2.1.0 EPUB pagination worker scheduling and Readium snapshot pagination packaging (`-PreadiumSnapshot=true`), along with the `Kana Perf` build variant.
+- Kept all v2.1.1 additions: background onboarding restore navigating to Home, deduplicated book thumbnail backup and restore, and GitHub-sourced in-app release notes with local caching and bundled fallback.
+
+---
+
 ## v2.1.0
 
 Kana v2.1.0 improves Library browsing, ebook reading, PDF reliability and backup recovery.

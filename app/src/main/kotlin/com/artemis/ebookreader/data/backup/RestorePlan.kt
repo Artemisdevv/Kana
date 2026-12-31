@@ -133,6 +133,9 @@ internal fun VerifiedBackup.plan(
         val reading = entry.normalized?.let {
             present(it, compatible && a.state == "PRESENT", prev?.state == "PRESENT")
         } ?: original
+        if (files && compatible) covers[incoming.bookId]?.let { coverPart ->
+            present(coverPart, included = true, known = false)
+        }
         val asset = if (!files && prev != null) prev else base.copy(
             state = if (reading) "PRESENT" else "MISSING", originalAvailable = original,
             sourceBytes = originalLength ?: a.sourceBytes?.takeIf { files && original && a.originalAvailable },
