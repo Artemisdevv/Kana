@@ -17,9 +17,9 @@
 
 ## Download
 
-Download the APK from [Kana v2.0.0](https://github.com/Artemisdevv/Kana/releases/tag/v2.0.0) or the [latest GitHub release](https://github.com/Artemisdevv/Kana/releases/latest). Open the APK on your Android device, allow installation from your browser or file manager if prompted, and tap **Install**. To update, install over your existing copy.
+Download the APK from [Kana v2.1.2](https://github.com/Artemisdevv/Kana/releases/tag/v2.1.2) or the [latest GitHub release](https://github.com/Artemisdevv/Kana/releases/latest). Open the APK on your Android device, allow installation from your browser or file manager if prompted, and tap **Install**. To update, install over your existing copy.
 
-In Kana, open **Settings → Updates → Check for updates**. Automatic checks are enabled by default. You choose when to download and install an update.
+In Kana, open **Settings → Updates → Check for updates**. Automatic checks are enabled by default. You choose when to download and install an update. In-app release notes are fetched from GitHub with local caching and a bundled fallback.
 
 See the [changelog](CHANGELOG.md) for release notes.
 
@@ -27,12 +27,9 @@ See the [changelog](CHANGELOG.md) for release notes.
 
 **Minimum Android version:** Android 7.0 (API 24) or later.
 
-**PDF viewing on Android 7.0 and 7.1:** PDF viewing is affected on those versions in releases starting with v1.3.0 (v1.3.0, v1.3.1, v2.0.0). The bundled native PDF engine requires system functions introduced in Android 8.0 (API 26), so PDFs cannot open on Android 7.0 or 7.1 in those releases. EPUB reading and all other app features remain fully functional on Android 7.0 and 7.1 — the limitation is specific to the PDF viewer and does not affect EPUB reading or other functionality.
+**PDF viewing on Android 7.0 and 7.1:** The bundled native PDF engine requires system functions introduced in Android 8.0 (API 26). Starting with v2.1.0, Kana retains Android 7.0 (API 24) support and automatically disables PDF functionality on devices running Android 7.0 or 7.1. EPUB, FB2, MOBI, and AZW3 reading and all other app features remain fully functional on Android 7.0 and 7.1.
 
 Older Kana releases remain available on [GitHub Releases](https://github.com/Artemisdevv/Kana/releases) for users of older Android devices.
-
-> [!NOTE]
-> **Planned for a future release:** Kana intends to retain Android 7.0 (API 24) support while automatically disabling PDF functionality on devices below API 26. This is not yet implemented or released. When available, EPUB reading and other app features will continue to work on Android 7.0 and 7.1, with only the PDF viewer unavailable on those versions.
 
 ### Updating from Kana v1.2.0 or v1.2.1
 
@@ -55,7 +52,7 @@ Older Kana releases remain available on [GitHub Releases](https://github.com/Art
 
 ### Library
 
-Import one or more DRM-free **EPUB, PDF, FB2, FB2.ZIP, MOBI or AZW3** files with Android’s file picker. Kana keeps one Library entry for identical files, even when their names differ.
+Import one or more DRM-free **EPUB, PDF, FB2, FB2.ZIP, MOBI or AZW3** files with Android’s file picker, or pull to refresh in the Library to discover new books from your folder while skipping files already present by SHA-256 content hash (even when renamed or moved). Kana keeps one Library entry for identical files, even when their names differ.
 
 Search, sort and filter by format in grid or list view. Resume reading from Home, revisit books in History or export books to a folder.
 
@@ -74,7 +71,7 @@ Kana processes PDFs in an isolated Android process. If the parser stops, the rea
 
 ### Backup & restore
 
-Open **Settings → Data & storage → Backup & restore**. A **Full backup** includes book files, reading progress, history, bookmarks, highlights and preferences. A **Reading data backup** leaves out the book files, so keep the originals separately.
+Open **Settings → Data & storage → Backup & restore** (or restore a backup during first-launch onboarding, which continues in the background and navigates to Home). A **Full backup** includes book files, deduplicated book cover thumbnails, reading progress, history, bookmarks, highlights and preferences. A **Reading data backup** leaves out the book files, so keep the originals separately.
 
 Choose what to restore from a `.kanabk` file. Kana merges your selection by default. You can explicitly replace selected records for books in the backup. Reimport the same original file to reconnect missing books with their reading data, or relink a matching external PDF.
 
@@ -90,7 +87,7 @@ Backups are unencrypted. Keep them private and restore only trusted files. Your 
 
 ## Building from source
 
-Use JDK 17 and install Android SDK Platform 37, Build-Tools 36.0.0, NDK 28.2.13676358 and CMake 3.22.1. Set `ANDROID_HOME` to the SDK directory or open this project in Android Studio and let it configure the local SDK path. The v2.0.0 build targets API 36.
+Use JDK 17 and install Android SDK Platform 37, Build-Tools 36.0.0, NDK 28.2.13676358 and CMake 3.22.1. Set `ANDROID_HOME` to the SDK directory or open this project in Android Studio and let it configure the local SDK path. The v2.1.2 build targets API 36.
 
 On Windows:
 
@@ -104,11 +101,13 @@ On macOS or Linux:
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
+To build with the Readium 3.4.0 pagination snapshot module used in release builds, stage the Readium sources first (see [Readium pagination snapshot](tools/readium-pagination/README.md)) and pass `-PreadiumSnapshot=true` to Gradle.
+
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`.
 
 The release build uses the permanent signing key configured in the local, ignored `keystore.properties` file. See the [release build and distribution guide](docs/RELEASING.md) for build variants, signing, versioning and APK verification.
 
-See the [architecture overview](docs/ARCHITECTURE.md), [data model](docs/DATA_MODEL.md), and [backup format status](docs/BACKUP_FORMAT.md) for developer documentation.
+See the [architecture overview](docs/ARCHITECTURE.md), [data model](docs/DATA_MODEL.md), [backup format](docs/backup-v1.md), and [restore specification](docs/restore-v1.md) for developer documentation.
 
 ## Contributing
 
@@ -124,7 +123,7 @@ Report bugs and suggest improvements using [GitHub Issues](https://github.com/Ar
 - [Kotlin](https://kotlinlang.org/) (Apache-2.0) — programming language
 - [Open English WordNet 2025 Plus](https://en-word.net/) (CC BY 4.0), derived from [Princeton WordNet](https://wordnet.princeton.edu/) (WordNet license) — adapted offline dictionary data and inflection exceptions
 - [Wiktionary](https://dictionaryapi.dev/) (CC BY-SA) — online dictionary lookups
-- Bundled fonts (SIL Open Font License 1.1): Inter, JetBrains Mono, Lora, Literata, Atkinson Hyperlegible
+- Bundled fonts (SIL Open Font License 1.1): Atkinson Hyperlegible, Bitter, EB Garamond, IBM Plex Sans, Inter, JetBrains Mono, Literata, Lora, Source Sans 3, Source Serif 4
 - OpenDyslexic (CC BY 3.0 and Bitstream)
 - [Noto Sans CJK JP](https://fonts.google.com/noto/specimen/Noto+Sans+CJK+JP) (SIL Open Font License 1.1) — launcher icon glyph
 

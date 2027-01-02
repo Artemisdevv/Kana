@@ -41,7 +41,7 @@ Confirm restoration
   [Change selection]           [Replace selected data]   [Cancel]
 ```
 
-The regular Settings page transitions, split pane, back handler, typography, themed surfaces and dividers are used. Running work and the verified preview live in the application. Back or Run in background leaves the operation accessible from Settings. The notification returns to that page. Configuration changes preserve the operation. After process death, reselect documents. There is no export resume.
+The regular Settings page transitions, split pane, back handler, typography, themed surfaces and dividers are used. First-launch onboarding also supports restoring a `.kanabk` backup in the background and navigating to Home while the operation continues. When **Book files** is selected, backups include deduplicated book cover thumbnails (`cover` role in `objects/<sha256>`) and restore installs them into `book-covers/`. Running work and the verified preview live in the application. Back or Run in background leaves the operation accessible from Settings. The notification returns to that page. Configuration changes preserve the operation. After process death, reselect documents. There is no export resume.
 
 ## Execution and safety
 
@@ -61,7 +61,7 @@ External history can now include an optional SHA-256 mapping in the manifest. Se
 
 ## Device coverage checklist
 
-The API 36 regression suite covered restore, persistence and identity checks. The scenarios below are a coverage checklist, not a claim of verification across all devices. For separately authorized runs use the [device rules](internal/AGENTS.md) and disposable data. Capture screenshots, accessibility trees, elapsed times, peak heap and before/after database and file hashes. Run BackupDeviceTest and ArchiveSettingsDeviceTest first.
+The API 36 regression suite covered restore, persistence and identity checks. The scenarios below are a coverage checklist, not a claim of verification across all devices. For separately authorized runs, follow the local device-qualification safety rules and use disposable data. Capture screenshots, accessibility trees, elapsed times, peak heap and before/after database and file hashes. Run BackupDeviceTest and ArchiveSettingsDeviceTest first.
 
 | Physical device | Exercises | Acceptance |
 | --- | --- | --- |
